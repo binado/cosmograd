@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- CosmoPower evaluates its networks from one cached set of JAX arrays, so a
+  compiled program holds a single copy of the weights however many times it
+  evaluates them. Previously each traced evaluation captured another copy.
+
 ## [0.3.2] - 2026-11-22
 
 - CosmoPower continues linear power and growth above redshift 5 using the

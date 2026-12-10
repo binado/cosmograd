@@ -8,7 +8,9 @@ import numpy as np
 import pytest
 
 from cosmograd import FlatLCDM
-from cosmograd.perturbations.cosmopower import CosmoPower
+from cosmograd.constants import C_KM_S
+from cosmograd.perturbations._extrapolation import extrapolate_log_pk
+from cosmograd.perturbations.cosmopower import CosmoPower, _state
 
 pytest.importorskip("cosmopower_jax")
 
@@ -44,3 +46,94 @@ def test_growth_is_scale_independent(cosmo: CosmoPower, k: float) -> None:
     np.testing.assert_allclose(
         cosmo.growth_function(z, k=k), cosmo.growth_function(z), rtol=2e-3
     )
+
+
+def _predict(cosmo: CosmoPower, probe: str, k: jax.Array, z: jax.Array) -> jax.Array:
+    """``ln`` of CosmoPower-JAX's own prediction at one redshift."""
+    from cosmopower_jax.cosmopower_jax import CosmoPowerJAX
+
+    emulator = CosmoPowerJAX(probe=probe, verbose=False)
+    bg = cosmo.background
+    assert isinstance(bg, FlatLCDM)
+    h = bg.hubble_constant * C_KM_S / 100
+    inputs = {
+        "omega_b": bg.omega_b * h**2,
+        "omega_cdm": (bg.omega_m - bg.omega_b) * h**2,
+        "h": h,
+        "n_s": bg.n_s,
+        "ln10^{10}A_s": bg.ln10as,
+        "cmin": cosmo.c_min,
+        "eta_0": cosmo.eta_0,
+        "z": z,
+    }
+    x = jnp.stack([jnp.asarray(inputs[name]) for name in emulator.parameters])
+    # A weakly typed input would run the network in float32.
+    x = jnp.asarray(x, dtype=float)
+    log_pk = jnp.log(emulator.predict(x))
+    return jnp.interp(jnp.log(k), jnp.log(jnp.asarray(emulator.modes)), log_pk)
+
+
+@pytest.mark.parametrize("extrapolate", [False, True])
+@pytest.mark.parametrize("nonlinear", [False, True])
+def test_matches_cosmopower_jax(
+    cosmo: CosmoPower, nonlinear: bool, extrapolate: bool
+) -> None:
+    cosmo = replace(cosmo, nonlinear=nonlinear, extrapolate=extrapolate)
+    k = jnp.geomspace(1e-6, 30.0, 40)
+    z = jnp.asarray(0.7)
+
+    def linear(k_: jax.Array, z_: jax.Array) -> jax.Array:
+        return _predict(cosmo, "mpk_lin", k_, z_)
+
+    if extrapolate:
+        expected = extrapolate_log_pk(
+            linear,
+            cosmo.primordial_power_spectrum,
+            k,
+            z,
+            cosmo.k_min,
+            cosmo.k_max,
+        )
+    else:
+        expected = linear(k, z)
+    if nonlinear:
+        expected = expected + _predict(cosmo, "mpk_boost", k, z)
+
+    np.testing.assert_allclose(
+        cosmo.matter_power_spectrum(k, z), jnp.exp(expected), rtol=1e-10
+    )
+
+
+@pytest.mark.parametrize("z", [0.0, 0.7, 3.0])
+def test_growth_matches_cosmopower_jax(cosmo: CosmoPower, z: float) -> None:
+    k = jnp.asarray(cosmo.k_growth)
+
+    def log_pk(z_: jax.Array) -> jax.Array:
+        return _predict(cosmo, "mpk_lin", k, z_)
+
+    value, slope = jax.value_and_grad(log_pk)(jnp.asarray(z))
+    np.testing.assert_allclose(
+        cosmo.growth_function(z),
+        jnp.exp(0.5 * (value - log_pk(jnp.asarray(0.0)))),
+        rtol=1e-10,
+    )
+    np.testing.assert_allclose(cosmo.growth_rate(z), -0.5 * (1 + z) * slope, rtol=1e-10)
+
+
+def test_weights_are_captured_once(cosmo: CosmoPower) -> None:
+    cosmo = replace(cosmo, nonlinear=True)
+    k = jnp.geomspace(1e-3, 1.0, 4)
+
+    def captured_bytes(n_calls: int) -> int:
+        def spectra(z: jax.Array) -> list[jax.Array]:
+            return [cosmo.matter_power_spectrum(k, z + i) for i in range(n_calls)]
+
+        return sum(c.nbytes for c in jax.make_jaxpr(spectra)(0.5).consts)
+
+    assert captured_bytes(3) == captured_bytes(1)
+
+
+def test_first_use_inside_jit(cosmo: CosmoPower) -> None:
+    _state.cache_clear()
+    jitted = jax.jit(cosmo.matter_power_spectrum)(0.1, 0.5)
+    np.testing.assert_allclose(cosmo.matter_power_spectrum(0.1, 0.5), jitted)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.3.3] - 2026-12-10
+
 - CosmoPower evaluates its networks from one cached set of JAX arrays, so a
   compiled program holds a single copy of the weights however many times it
   evaluates them. Previously each traced evaluation captured another copy.

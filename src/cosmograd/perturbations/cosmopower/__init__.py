@@ -9,18 +9,14 @@ never become pytree leaves of :class:`CosmoPower`.
 
 from __future__ import annotations
 
-import importlib
-import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import cache, partial
-from types import ModuleType
+from functools import partial
 from typing import Any, NamedTuple
 
 import jax
 import jax.numpy as jnp
 from jax import Array
-from jax.nn import sigmoid
 from jax.typing import ArrayLike
 from jaxtyping import Float, Real
 
@@ -28,6 +24,7 @@ from ...background import Background
 from ...constants import C_KM_S
 from .._extrapolation import KRangeExtrapolation
 from ..growth import linear_growth, matter_domination_scale_factor
+from ._emulator import forward, load_cosmopower, load_emulator, load_state
 
 __all__ = ["CosmoPower", "CosmoPowerParameters", "load_cosmopower"]
 
@@ -35,118 +32,6 @@ K_PIVOT: float = 0.05
 """Pivot wavenumber of the primordial spectrum in 1/Mpc (CLASS default)."""
 
 _Z_MAX = 5.0
-
-
-def load_cosmopower() -> ModuleType:
-    """Import ``cosmopower_jax`` on first use.
-
-    Returns
-    -------
-    ModuleType
-        The ``cosmopower_jax`` module.
-
-    Raises
-    ------
-    ImportError
-        If the ``cosmopower`` extra is not installed.
-    """
-    try:
-        return importlib.import_module("cosmopower_jax")
-    except ImportError as err:
-        raise ImportError(
-            "'cosmopower_jax' is required for this backend. "
-            "Install it with `pip install 'cosmograd[cosmopower]'`."
-        ) from err
-
-
-@cache
-def _emulator(probe: str) -> Any:
-    """Load and cache one pre-trained CosmoPower-JAX network.
-
-    Parameters
-    ----------
-    probe : str
-        Probe name understood by ``cosmopower_jax``, e.g. ``"mpk_lin"``.
-
-    Returns
-    -------
-    cosmopower_jax.cosmopower_jax.CosmoPowerJAX
-        The emulator.
-    """
-    load_cosmopower()
-    module = importlib.import_module("cosmopower_jax.cosmopower_jax")
-    return module.CosmoPowerJAX(probe=probe, verbose=False)
-
-
-class _Network(NamedTuple):
-    """Arrays of one network predicting the base-10 log of a spectrum."""
-
-    layers: tuple[tuple[Array, Array], ...]
-    """``(weight, bias)`` of each layer, the weight transposed to (in, out)."""
-    activations: tuple[tuple[Array, Array], ...]
-    """``(alpha, beta)`` of each hidden layer."""
-    param_mean: Array
-    param_std: Array
-    feature_mean: Array
-    feature_std: Array
-
-
-class _State(NamedTuple):
-    linear: _Network
-    boost: _Network
-    log_modes: Array
-    """Natural log of the wavenumbers in 1/Mpc, shared by both networks."""
-
-
-def _network(probe: str) -> _Network:
-    emulator = _emulator(probe)
-    assert emulator.log, f"{probe!r} is expected to predict a log spectrum"
-    *hidden, (weight, bias) = emulator.weights
-    # CosmoPower-JAX adds only the last element of the output layer's bias to
-    # its own pre-trained probes.
-    layers = [*hidden, (weight, bias[-1])]
-    return _Network(
-        layers=tuple((jnp.asarray(w.T), jnp.asarray(b)) for w, b in layers),
-        activations=tuple(
-            (jnp.asarray(alpha), jnp.asarray(beta))
-            for alpha, beta in emulator.hyper_params[: len(hidden)]
-        ),
-        param_mean=jnp.asarray(emulator.param_train_mean),
-        param_std=jnp.asarray(emulator.param_train_std),
-        feature_mean=jnp.asarray(emulator.feature_train_mean),
-        feature_std=jnp.asarray(emulator.feature_train_std),
-    )
-
-
-@cache
-def _state() -> _State:
-    """Build the arrays of both networks once, at the precision then in force.
-
-    JAX embeds each distinct array object a traced function closes over, so
-    every evaluation must use these same objects to keep one copy of the
-    weights per compiled program.
-    """
-    # The first call may come from inside a transformation; caching its
-    # tracers would break every later call.
-    with jax.ensure_compile_time_eval():
-        return _State(
-            linear=_network("mpk_lin"),
-            boost=_network("mpk_boost"),
-            log_modes=jnp.log(jnp.asarray(_emulator("mpk_lin").modes)),
-        )
-
-
-def _forward(network: _Network, x: Array) -> Array:
-    """Natural log of the network's spectrum for inputs of shape ``(n, n_params)``."""
-    x = (x - network.param_mean) / network.param_std
-    for (weight, bias), (alpha, beta) in zip(
-        network.layers[:-1], network.activations, strict=True
-    ):
-        x = jnp.dot(x, weight) + bias
-        x = (beta + sigmoid(alpha * x) * (1 - beta)) * x
-    weight, bias = network.layers[-1]
-    log10 = (jnp.dot(x, weight) + bias) * network.feature_std + network.feature_mean
-    return math.log(10) * log10
 
 
 class CosmoPowerParameters(NamedTuple):
@@ -285,12 +170,12 @@ class CosmoPower[B: Background](KRangeExtrapolation):
     @property
     def k_min(self) -> Float[Array, ""]:
         """Smallest wavenumber of the emulator grid, in 1/Mpc."""
-        return jnp.exp(_state().log_modes[0])
+        return jnp.exp(load_state().log_modes[0])
 
     @property
     def k_max(self) -> Float[Array, ""]:
         """Largest wavenumber of the emulator grid, in 1/Mpc."""
-        return jnp.exp(_state().log_modes[-1])
+        return jnp.exp(load_state().log_modes[-1])
 
     def _emulator_inputs(self, z: Array) -> dict[str, Array]:
         """Translate the parameters to CosmoPower's names, one row per redshift.
@@ -340,12 +225,12 @@ class CosmoPower[B: Background](KRangeExtrapolation):
         Array
             Shape ``z.shape + (n_modes,)``.
         """
-        state = _state()
+        state = load_state()
         network = state.linear if probe == "mpk_lin" else state.boost
         inputs = self._emulator_inputs(z.reshape(-1))
-        names = _emulator(probe).parameters
+        names = load_emulator(probe).parameters
         x = jnp.stack([inputs[name] for name in names], axis=-1)
-        return _forward(network, x).reshape(*z.shape, -1)
+        return forward(network, x).reshape(*z.shape, -1)
 
     def _interpolate(self, probe: str, k: Array, z: Array) -> Array:
         """Table of one probe interpolated at ``k``, clamped to the grid.
@@ -355,7 +240,7 @@ class CosmoPower[B: Background](KRangeExtrapolation):
         pass per redshift.
         """
         table = self._log_spectrum(probe, z)
-        log_modes = _state().log_modes
+        log_modes = load_state().log_modes
         log_k = jnp.clip(jnp.log(k), log_modes[0], log_modes[-1])
         upper = jnp.clip(jnp.searchsorted(log_modes, log_k), 1, log_modes.size - 1)
         lower = upper - 1

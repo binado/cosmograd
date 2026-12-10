@@ -10,7 +10,8 @@ import pytest
 from cosmograd import FlatLCDM
 from cosmograd.constants import C_KM_S
 from cosmograd.perturbations._extrapolation import extrapolate_log_pk
-from cosmograd.perturbations.cosmopower import CosmoPower, _state
+from cosmograd.perturbations.cosmopower import CosmoPower
+from cosmograd.perturbations.cosmopower._emulator import load_state
 
 pytest.importorskip("cosmopower_jax")
 
@@ -134,6 +135,6 @@ def test_weights_are_captured_once(cosmo: CosmoPower) -> None:
 
 
 def test_first_use_inside_jit(cosmo: CosmoPower) -> None:
-    _state.cache_clear()
+    load_state.cache_clear()
     jitted = jax.jit(cosmo.matter_power_spectrum)(0.1, 0.5)
     np.testing.assert_allclose(cosmo.matter_power_spectrum(0.1, 0.5), jitted)

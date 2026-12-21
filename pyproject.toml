@@ -60,7 +60,9 @@ notebook = [
 ref = [
     "camb>=1.6.5",
     "cloelib>=0.11",
+    "interpax>=0.3.15",
     "jax-cosmo>=0.1.0",
+    "scipy>=1.11",
     # jax-cosmo imports pkg_resources, which setuptools 82 removed.
     "setuptools<81",
 ]

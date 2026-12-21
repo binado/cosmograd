@@ -27,10 +27,10 @@ from ._power import (
     K_PIVOT,
     NU_DENSITY,
     amplitudes,
-    interp_extrap,
     linear_log_pk,
     nonlinear_boost,
 )
+from ._spline import CubicSpline
 
 __all__ = ["BaccoEmu", "BaccoEmuParameters"]
 
@@ -234,20 +234,14 @@ class BaccoEmu[B: Background](KRangeExtrapolation):
         k_h: Float[Array, "*#shape"],
         z: Real[ArrayLike, "*#shape"],
     ) -> Float[Array, "*shape"]:
-        """Interpolate a per-redshift table linearly in ln k, elementwise.
+        """Interpolate a per-redshift table with a cubic spline in ln k, elementwise.
 
         ``table`` runs once per element of ``z`` before broadcasting.
         """
         z = jnp.asarray(z)
-        shape = jnp.broadcast_shapes(k_h.shape, z.shape)
-        rows = jax.vmap(table)(z.ravel())
-        index = jnp.broadcast_to(jnp.arange(z.size).reshape(z.shape), shape)
-        log_k = jnp.broadcast_to(jnp.log(k_h), shape)
-        xp = jnp.asarray(log_k_grid)
-        out = jax.vmap(lambda x, i: interp_extrap(x, xp, rows[i]))(
-            log_k.ravel(), index.ravel()
-        )
-        return out.reshape(shape)
+        rows = jax.vmap(table)(z.ravel()).reshape(*z.shape, -1)
+        spline = CubicSpline(jnp.asarray(log_k_grid), rows)
+        return spline(jnp.log(k_h))
 
     def _k_h(self, k: Real[ArrayLike, "*shape"] | None) -> Float[Array, "*shape"]:
         """Wavenumber in h/Mpc; the largest scale of the linear grid for ``None``."""

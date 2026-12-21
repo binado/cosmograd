@@ -40,9 +40,10 @@ The nonlinear pipeline:
 
        P_{\\rm nl,tot}(k) = (1 - f_\\nu)^2
        [P_{\\rm nl,cold}(k) - P_{\\rm lin,cold}(k)] + P_{\\rm lin,tot}(k).
-5. The boost :math:`P_{\\rm nl}/P_{\\rm lin}` is interpolated linearly in
-   :math:`\\ln k` and set to 1 below ``k_nl[0]``; it multiplies
-   :math:`P_{\\rm lin}` interpolated in :math:`\\ln k`–:math:`\\ln P`.
+5. The boost :math:`P_{\\rm nl}/P_{\\rm lin}` is interpolated with a cubic
+   spline in :math:`\\ln k` and set to 1 below ``k_nl[0]``; it multiplies
+   :math:`P_{\\rm lin}` interpolated with a cubic spline in
+   :math:`\\ln k`–:math:`\\ln P`.
 """
 
 from collections.abc import Mapping
@@ -57,13 +58,13 @@ from ._emulator import (
     SIGMA8_KEYS,
     Emulator,
 )
+from ._spline import CubicSpline
 
 __all__ = [
     "AS_REF",
     "NU_DENSITY",
     "Params",
     "amplitudes",
-    "interp_extrap",
     "linear_log_pk",
     "nonlinear_boost",
 ]
@@ -78,35 +79,6 @@ K_PIVOT = 0.05
 NU_DENSITY = 93.14
 """``omega_nu h^2 = neutrino_mass / NU_DENSITY``, with the mass in eV."""
 _K_NOWIGGLE_MAX = 0.8  # h/Mpc, above which P_nw = P_lin
-
-
-def interp_extrap(
-    x: Float[Array, "*shape"],
-    xp: Float[Array, " n"],
-    fp: Float[Array, " n"],
-) -> Float[Array, "*shape"]:
-    """Piecewise-linear interpolation with linear extrapolation at both ends.
-
-    Mirrors ``scipy.interpolate.interp1d(kind="linear", fill_value="extrapolate")``.
-
-    Parameters
-    ----------
-    x : Array
-        Points at which to evaluate.
-    xp : Array
-        Strictly increasing abscissae, at least two points.
-    fp : Array
-        Values at ``xp``.
-
-    Returns
-    -------
-    Array
-        Interpolated or extrapolated values, with the shape of ``x``.
-    """
-    inner = jnp.interp(x, xp, fp)
-    lo = fp[0] + (fp[1] - fp[0]) / (xp[1] - xp[0]) * (x - xp[0])
-    hi = fp[-1] + (fp[-1] - fp[-2]) / (xp[-1] - xp[-2]) * (x - xp[-1])
-    return jnp.where(x < xp[0], lo, jnp.where(x > xp[-1], hi, inner))
 
 
 def _stack(p: Params, keys: tuple[str, ...]) -> Float[Array, " n"]:
@@ -194,7 +166,7 @@ def nonlinear_boost(
     log_k_lin = jnp.log(emu.k_lin)
     log_k_nl = jnp.log(emu.k_nl)
     pk_cold = jnp.exp(log_pk_cold)
-    pk_cold_nl = jnp.exp(interp_extrap(log_k_nl, log_k_lin, log_pk_cold))
+    pk_cold_nl = jnp.exp(CubicSpline(log_k_lin, log_pk_cold)(log_k_nl))
 
     log_ratio = emu.no_wiggles(_stack(p, LINEAR_KEYS)) + emu.no_wiggles_mean
     log_ratio = jnp.where(emu.k_lin > _K_NOWIGGLE_MAX, 0.0, log_ratio)
@@ -212,5 +184,5 @@ def nonlinear_boost(
 
     omega_nu = p["neutrino_mass"] / NU_DENSITY / p["hubble"] ** 2
     f_nu = omega_nu / (p["omega_cold"] + omega_nu)
-    pk_nl = jnp.exp(interp_extrap(log_k_nl, log_k_lin, log_pk))
+    pk_nl = jnp.exp(CubicSpline(log_k_lin, log_pk)(log_k_nl))
     return ((1 - f_nu) ** 2 * (q * pk_smeared - pk_cold_nl) + pk_nl) / pk_nl

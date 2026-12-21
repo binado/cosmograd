@@ -40,16 +40,18 @@ The nonlinear pipeline:
 
        P_{\\rm nl,tot}(k) = (1 - f_\\nu)^2
        [P_{\\rm nl,cold}(k) - P_{\\rm lin,cold}(k)] + P_{\\rm lin,tot}(k).
-5. The boost :math:`P_{\\rm nl}/P_{\\rm lin}` is interpolated linearly in
-   :math:`\\ln k` and set to 1 below ``k_nl[0]``; it multiplies
-   :math:`P_{\\rm lin}` interpolated in :math:`\\ln k`–:math:`\\ln P`.
+5. The boost :math:`P_{\\rm nl}/P_{\\rm lin}` is interpolated with a cubic
+   spline in :math:`\\ln k` and set to 1 below ``k_nl[0]``; it multiplies
+   :math:`P_{\\rm lin}` interpolated with a cubic spline in
+   :math:`\\ln k`–:math:`\\ln P`.
 """
 
 from collections.abc import Mapping
 
+import interpax
 import jax.numpy as jnp
 from jax import Array
-from jaxtyping import Float
+from jaxtyping import Float, Int
 
 from ._emulator import (
     LINEAR_KEYS,
@@ -64,6 +66,7 @@ __all__ = [
     "Params",
     "amplitudes",
     "interp_extrap",
+    "interp_extrap_rows",
     "linear_log_pk",
     "nonlinear_boost",
 ]
@@ -80,14 +83,57 @@ NU_DENSITY = 93.14
 _K_NOWIGGLE_MAX = 0.8  # h/Mpc, above which P_nw = P_lin
 
 
+def interp_extrap_rows(
+    x: Float[Array, "*shape"],
+    index: Int[Array, "*shape"],
+    xp: Float[Array, " n"],
+    rows: Float[Array, "m n"],
+) -> Float[Array, "*shape"]:
+    """Evaluate per-row cubic splines at ``(x, index)`` with linear end tails.
+
+    Each row of ``rows`` is interpolated with a not-a-knot cubic spline on
+    ``xp``. Outside ``[xp[0], xp[-1]]`` each row continues along its endpoint
+    tangent, keeping values and first derivatives continuous everywhere.
+
+    Parameters
+    ----------
+    x : Array
+        Points at which to evaluate.
+    index : Array
+        Row index in ``rows`` for each element of ``x``, same shape as ``x``.
+    xp : Array
+        Strictly increasing abscissae, at least two points.
+    rows : Array
+        Values at ``xp`` for each row, shape ``(m, n)``.
+
+    Returns
+    -------
+    Array
+        Interpolated or extrapolated values, with the shape of ``x``.
+    """
+    cs = interpax.CubicSpline(xp, rows.T, axis=0, extrapolate=True, check=False)
+    # Keep derivative = 1 at the endpoints (jnp.clip zeroes it there).
+    x_safe = jnp.where((x < xp[0]) | (x > xp[-1]), xp[0], x)
+    cell = jnp.clip(jnp.searchsorted(xp, x_safe, side="right") - 1, 0, xp.size - 2)
+    dx = x_safe - xp[cell]
+    c0, c1, c2, c3 = cs.c[:, cell, index]
+    inner = ((c0 * dx + c1) * dx + c2) * dx + c3
+    slope_lo = cs(xp[0], nu=1)
+    slope_hi = cs(xp[-1], nu=1)
+    lo = rows[index, 0] + slope_lo[index] * (x - xp[0])
+    hi = rows[index, -1] + slope_hi[index] * (x - xp[-1])
+    return jnp.where(x < xp[0], lo, jnp.where(x > xp[-1], hi, inner))
+
+
 def interp_extrap(
     x: Float[Array, "*shape"],
     xp: Float[Array, " n"],
     fp: Float[Array, " n"],
 ) -> Float[Array, "*shape"]:
-    """Piecewise-linear interpolation with linear extrapolation at both ends.
+    """Not-a-knot cubic spline with linear tangent extrapolation at both ends.
 
-    Mirrors ``scipy.interpolate.interp1d(kind="linear", fill_value="extrapolate")``.
+    Values and first derivatives are continuous everywhere, including at
+    ``xp[0]`` and ``xp[-1]``.
 
     Parameters
     ----------
@@ -103,10 +149,7 @@ def interp_extrap(
     Array
         Interpolated or extrapolated values, with the shape of ``x``.
     """
-    inner = jnp.interp(x, xp, fp)
-    lo = fp[0] + (fp[1] - fp[0]) / (xp[1] - xp[0]) * (x - xp[0])
-    hi = fp[-1] + (fp[-1] - fp[-2]) / (xp[-1] - xp[-2]) * (x - xp[-1])
-    return jnp.where(x < xp[0], lo, jnp.where(x > xp[-1], hi, inner))
+    return interp_extrap_rows(x, jnp.zeros(x.shape, dtype=int), xp, fp[None, :])
 
 
 def _stack(p: Params, keys: tuple[str, ...]) -> Float[Array, " n"]:

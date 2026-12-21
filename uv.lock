@@ -490,6 +490,7 @@ dependencies = [
 [package.optional-dependencies]
 bacco = [
     { name = "baccoemu" },
+    { name = "interpax" },
     { name = "platformdirs" },
 ]
 cosmopower = [
@@ -535,6 +536,7 @@ requires-dist = [
     { name = "baccoemu", marker = "extra == 'bacco'", specifier = ">=2.3.0" },
     { name = "cosmopower-jax", marker = "extra == 'cosmopower'", specifier = ">=0.5.8" },
     { name = "diffrax", specifier = ">=0.7.2" },
+    { name = "interpax", marker = "extra == 'bacco'", specifier = ">=0.3.15" },
     { name = "jax", specifier = ">=0.10" },
     { name = "jaxtyping", specifier = ">=0.3.11" },
     { name = "numpy", specifier = ">2.0" },

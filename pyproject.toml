@@ -40,6 +40,7 @@ cosmopower = [
 ]
 bacco = [
     "baccoemu>=2.3.0",
+    "interpax>=0.3.15",
     "platformdirs>=4.0",
 ]
 

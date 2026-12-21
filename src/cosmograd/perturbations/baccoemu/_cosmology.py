@@ -27,7 +27,7 @@ from ._power import (
     K_PIVOT,
     NU_DENSITY,
     amplitudes,
-    interp_extrap,
+    interp_extrap_rows,
     linear_log_pk,
     nonlinear_boost,
 )
@@ -234,7 +234,7 @@ class BaccoEmu[B: Background](KRangeExtrapolation):
         k_h: Float[Array, "*#shape"],
         z: Real[ArrayLike, "*#shape"],
     ) -> Float[Array, "*shape"]:
-        """Interpolate a per-redshift table linearly in ln k, elementwise.
+        """Interpolate a per-redshift table with a cubic spline in ln k, elementwise.
 
         ``table`` runs once per element of ``z`` before broadcasting.
         """
@@ -244,10 +244,7 @@ class BaccoEmu[B: Background](KRangeExtrapolation):
         index = jnp.broadcast_to(jnp.arange(z.size).reshape(z.shape), shape)
         log_k = jnp.broadcast_to(jnp.log(k_h), shape)
         xp = jnp.asarray(log_k_grid)
-        out = jax.vmap(lambda x, i: interp_extrap(x, xp, rows[i]))(
-            log_k.ravel(), index.ravel()
-        )
-        return out.reshape(shape)
+        return interp_extrap_rows(log_k, index, xp, rows)
 
     def _k_h(self, k: Real[ArrayLike, "*shape"] | None) -> Float[Array, "*shape"]:
         """Wavenumber in h/Mpc; the largest scale of the linear grid for ``None``."""

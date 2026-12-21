@@ -4,12 +4,15 @@ from dataclasses import replace
 from typing import Any
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from cosmograd import FlatLCDM, FlatW0WaCDM, Perturbations
 from cosmograd.perturbations import linear_growth
 from cosmograd.perturbations.baccoemu import BaccoEmu
+from cosmograd.perturbations.baccoemu._emulator import load_emulator
+from cosmograd.perturbations.baccoemu._power import interp_extrap, interp_extrap_rows
 
 matter_powerspectrum = pytest.importorskip("baccoemu.matter_powerspectrum")
 
@@ -119,7 +122,28 @@ def test_power_spectrum_matches_baccoemu(
     ]
     h = bacco_params["hubble"]
     pk = cosmo.matter_power_spectrum(K_H * h, Z[:, None])
-    np.testing.assert_allclose(pk * h**3, np.array(expected), rtol=RTOL)
+    # Upstream baccoemu interpolates linearly in ln k; cosmograd uses cubic splines.
+    rtol = 5e-3 if nonlinear else 2e-3
+    np.testing.assert_allclose(pk * h**3, np.array(expected), rtol=rtol)
+
+
+def test_linear_power_and_growth_match_baccoemu_at_nodes(
+    cosmo: BaccoEmu, bacco_params: dict[str, float], reference: Any
+) -> None:
+    k_h = load_emulator().k_lin
+    expected = np.array(
+        [
+            reference.get_linear_pk(
+                k=k_h, cold=cosmo.cold, **bacco_kwargs(bacco_params, z)
+            )[1]
+            for z in Z
+        ]
+    )
+    h = bacco_params["hubble"]
+    pk = cosmo.linear_matter_power_spectrum(k_h * h, Z[:, None])
+    np.testing.assert_allclose(pk * h**3, expected, rtol=RTOL)
+    growth = cosmo.growth_function(Z[:, None], k=k_h * h)
+    np.testing.assert_allclose(growth, np.sqrt(expected / expected[0]), rtol=RTOL)
 
 
 def test_ln10as_input_matches_sigma8_input(
@@ -155,7 +179,8 @@ def test_growth_function_matches_baccoemu(
         ]
     )
     growth = cosmo.growth_function(Z[:, None], k=K_H * bacco_params["hubble"])
-    np.testing.assert_allclose(growth, np.sqrt(pk / pk[0]), rtol=RTOL)
+    # Upstream baccoemu interpolates linearly in ln k; cosmograd uses cubic splines.
+    np.testing.assert_allclose(growth, np.sqrt(pk / pk[0]), rtol=1e-4)
 
 
 def test_growth_function_massive_nu_is_scale_dependent() -> None:
@@ -243,4 +268,70 @@ def test_sigma8_cold_overrides_ln10as() -> None:
     np.testing.assert_allclose(
         with_ln10as.matter_power_spectrum(0.1, 0.0),
         LCDM.matter_power_spectrum(0.1, 0.0),
+    )
+
+
+@pytest.mark.parametrize("nonlinear", [False, True], ids=["linear", "nonlinear"])
+def test_h_derivative_is_smooth_across_k_nodes(nonlinear: bool) -> None:
+    k_max = 3.0 if nonlinear else 5.0
+    k = jnp.geomspace(0.01, k_max, 4096)
+
+    def log_power(h: jax.Array) -> jax.Array:
+        bg = FlatW0WaCDM(
+            H0=100 * h,
+            omega_m=(0.02242 + 0.11933) / h**2,
+            w0=-1.0,
+            wa=0.0,
+            omega_b=0.02242 / h**2,
+            n_s=0.9665,
+            ln10as=3.047,
+            n_eff=3.044,
+        )
+        emu = BaccoEmu(bg, nonlinear=nonlinear, extrapolate=True)
+        return jnp.log(emu.matter_power_spectrum(k, jnp.asarray(1.0)))
+
+    d = np.asarray(jax.jacfwd(log_power)(jnp.asarray(0.6766)))
+    assert np.std(np.diff(d, 2)) < 1e-3
+
+
+def test_interp_extrap_reproduces_cubic_inside_range() -> None:
+    xp = jnp.linspace(-1.0, 2.5, 8)
+
+    def cubic(x: jax.Array) -> jax.Array:
+        return 0.4 * x**3 - 1.2 * x**2 + 0.7 * x - 0.3
+
+    xq = jnp.linspace(-1.0, 2.5, 50)
+    np.testing.assert_allclose(
+        interp_extrap(xq, xp, cubic(xp)), cubic(xq), rtol=1e-10, atol=1e-10
+    )
+
+
+@pytest.mark.parametrize("edge_index", [0, -1], ids=["low", "high"])
+def test_interp_extrap_is_c1_with_linear_tails(edge_index: int) -> None:
+    xp = jnp.linspace(0.0, 3.0, 12)
+    fp = jnp.sin(xp)
+    edge = xp[edge_index]
+
+    def f(x: jax.Array) -> jax.Array:
+        return interp_extrap(x, xp, fp)
+
+    df = jax.grad(f)
+
+    eps = 1e-5
+    vals = jnp.array([f(edge - eps), f(edge), f(edge + eps)])
+    derivs = jnp.array([df(edge - eps), df(edge), df(edge + eps)])
+    np.testing.assert_allclose(vals, vals[1], atol=1e-4)
+    np.testing.assert_allclose(derivs, derivs[1], atol=1e-4)
+
+    far = edge - 2.0 if edge_index == 0 else edge + 2.0
+    np.testing.assert_allclose(f(far), fp[edge_index] + df(edge) * (far - edge))
+
+
+def test_interp_extrap_rows_handles_two_knots() -> None:
+    xp = jnp.array([1.0, 3.0])
+    rows = jnp.array([[2.0, 6.0], [5.0, 1.0]])
+    xq = jnp.array([0.0, 2.0, 4.0, 2.0])
+    idx = jnp.array([0, 0, 0, 1])
+    np.testing.assert_allclose(
+        interp_extrap_rows(xq, idx, xp, rows), jnp.array([0.0, 4.0, 8.0, 3.0])
     )

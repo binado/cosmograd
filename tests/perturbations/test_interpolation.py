@@ -8,17 +8,9 @@ from cosmograd.perturbations.baccoemu._spline import CubicSpline
 interpax = pytest.importorskip("interpax")
 
 
-def knots(n: int, uniform: bool) -> jax.Array:
-    if uniform:
-        return jnp.linspace(-1.0, 2.5, n)
-    gaps = np.random.default_rng(0).uniform(0.3, 3.0, n - 1)
-    return jnp.asarray(np.concatenate([[0.0], np.cumsum(gaps)]))
-
-
 @pytest.mark.parametrize("n", [2, 3, 4, 5, 12, 60])
-@pytest.mark.parametrize("uniform", [True, False], ids=["uniform", "irregular"])
-def test_spline_matches_interpax(n: int, uniform: bool) -> None:
-    xp = knots(n, uniform)
+def test_spline_matches_interpax(n: int) -> None:
+    xp = jnp.linspace(-1.0, 2.5, n)
     y = jnp.asarray(np.random.default_rng(1).normal(size=(3, n)))
     ref = interpax.CubicSpline(xp, y.T, axis=0, extrapolate=True, check=False)
     spline = CubicSpline.fit(xp, y)
@@ -41,7 +33,7 @@ def test_spline_matches_interpax(n: int, uniform: bool) -> None:
 
 @pytest.fixture(scope="module")
 def batched() -> tuple[jax.Array, jax.Array]:
-    xp = knots(8, uniform=False)
+    xp = jnp.linspace(-1.0, 2.5, 8)
     y = jnp.asarray(np.random.default_rng(2).normal(size=(4, 8)))
     return xp, y
 

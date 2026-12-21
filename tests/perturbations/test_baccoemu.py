@@ -271,11 +271,15 @@ def test_sigma8_cold_overrides_ln10as() -> None:
 
 
 @pytest.mark.parametrize("nonlinear", [False, True], ids=["linear", "nonlinear"])
-def test_h_derivative_is_smooth_across_k_nodes(nonlinear: bool) -> None:
-    k_max = 3.0 if nonlinear else 5.0
-    k = jnp.geomspace(0.01, k_max, 4096)
+def test_h_derivative_has_no_kinks_at_emulator_nodes(nonlinear: bool) -> None:
+    h0 = 0.6766
+    grid = load_emulator().k_nl if nonlinear else load_emulator().k_lin
+    node = np.arange(1, grid.size - 1, 7)
+    nodes = grid[node] * h0
+    midpoints = np.sqrt(grid[node] * grid[node + 1]) * h0
+    eps = 1e-6
 
-    def log_power(h: jax.Array) -> jax.Array:
+    def log_power(h: jax.Array, k: jax.Array) -> jax.Array:
         bg = FlatW0WaCDM(
             H0=100 * h,
             omega_m=(0.02242 + 0.11933) / h**2,
@@ -289,5 +293,11 @@ def test_h_derivative_is_smooth_across_k_nodes(nonlinear: bool) -> None:
         emu = BaccoEmu(bg, nonlinear=nonlinear, extrapolate=True)
         return jnp.log(emu.matter_power_spectrum(k, jnp.asarray(1.0)))
 
-    d = np.asarray(jax.jacfwd(log_power)(jnp.asarray(0.6766)))
-    assert np.std(np.diff(d, 2)) < 1e-3
+    def jump(k: np.ndarray) -> np.ndarray:
+        below, above = (
+            np.asarray(jax.jacfwd(log_power)(h0, k * f)) for f in (1 - eps, 1 + eps)
+        )
+        return np.abs(above - below)
+
+    # Across a knot the derivative may change no more than across a cell interior.
+    assert jump(nodes).max() < 10 * jump(midpoints).max()

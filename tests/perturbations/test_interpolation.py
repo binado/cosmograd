@@ -3,7 +3,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from cosmograd.perturbations.baccoemu._power import interp_extrap, interp_extrap_rows
+from cosmograd.perturbations.baccoemu._spline import CubicSpline
 
 interpax = pytest.importorskip("interpax")
 
@@ -17,47 +17,61 @@ def knots(n: int, uniform: bool) -> jax.Array:
 
 @pytest.mark.parametrize("n", [2, 3, 4, 5, 12, 60])
 @pytest.mark.parametrize("uniform", [True, False], ids=["uniform", "irregular"])
-def test_interp_extrap_rows_matches_interpax(n: int, uniform: bool) -> None:
+def test_spline_matches_interpax(n: int, uniform: bool) -> None:
     xp = knots(n, uniform)
-    rng = np.random.default_rng(1)
-    rows = jnp.asarray(rng.normal(size=(3, n)))
-    cs = interpax.CubicSpline(xp, rows.T, axis=0, extrapolate=True, check=False)
+    y = jnp.asarray(np.random.default_rng(1).normal(size=(3, n)))
+    ref = interpax.CubicSpline(xp, y.T, axis=0, extrapolate=True, check=False)
+    spline = CubicSpline.fit(xp, y)
 
-    span = xp[-1] - xp[0]
-    x = jnp.linspace(xp[0] - 0.5 * span, xp[-1] + 0.5 * span, 200)
-    x = jnp.concatenate([x, xp])
-    for row in range(3):
-        index = jnp.full(x.shape, row)
-        got = interp_extrap_rows(x, index, xp, rows)
-        inside = (x >= xp[0]) & (x <= xp[-1])
-        np.testing.assert_allclose(
-            got[inside], cs(x[inside])[:, row], rtol=1e-9, atol=1e-9
-        )
-        lo, hi = xp[0], xp[-1]
-        slope_lo = cs(lo, nu=1)[row]
-        slope_hi = cs(hi, nu=1)[row]
-        np.testing.assert_allclose(
-            got[x < lo], rows[row, 0] + slope_lo * (x[x < lo] - lo), rtol=1e-9
-        )
-        np.testing.assert_allclose(
-            got[x > hi], rows[row, -1] + slope_hi * (x[x > hi] - hi), rtol=1e-9
-        )
+    lo, hi = xp[0], xp[-1]
+    x = jnp.concatenate(
+        [jnp.linspace(lo - 0.5 * (hi - lo), hi + 0.5 * (hi - lo), 200), xp]
+    )
+    got = spline(x[:, None])
+    inside = (x >= lo) & (x <= hi)
+    np.testing.assert_allclose(got[inside], ref(x[inside]), rtol=1e-9, atol=1e-9)
+    below, above = x < lo, x > hi
+    np.testing.assert_allclose(
+        got[below], y[:, 0] + ref(lo, nu=1) * (x[below, None] - lo), rtol=1e-9
+    )
+    np.testing.assert_allclose(
+        got[above], y[:, -1] + ref(hi, nu=1) * (x[above, None] - hi), rtol=1e-9
+    )
 
 
-def test_interp_extrap_rows_selects_row_per_point() -> None:
+@pytest.fixture(scope="module")
+def batched() -> tuple[jax.Array, jax.Array]:
     xp = knots(8, uniform=False)
-    rows = jnp.asarray(np.random.default_rng(2).normal(size=(4, 8)))
-    x = jnp.linspace(xp[0], xp[-1], 12)
-    index = jnp.arange(12) % 4
-    got = interp_extrap_rows(x, index, xp, rows)
-    expected = [
-        interp_extrap_rows(x[i : i + 1], jnp.array([0]), xp, rows[index[i]][None])[0]
-        for i in range(12)
-    ]
-    np.testing.assert_allclose(got, jnp.stack(expected))
+    y = jnp.asarray(np.random.default_rng(2).normal(size=(4, 8)))
+    return xp, y
 
 
-def test_interp_extrap_reproduces_cubic_inside_range() -> None:
+def test_outer_product_broadcasting(batched: tuple[jax.Array, jax.Array]) -> None:
+    xp, y = batched
+    x = jnp.linspace(xp[0] - 1.0, xp[-1] + 1.0, 15)
+    got = CubicSpline.fit(xp, y[:, None, :])(x)
+    assert got.shape == (4, 15)
+    for row in range(4):
+        np.testing.assert_allclose(got[row], CubicSpline.fit(xp, y[row])(x))
+
+
+def test_paired_broadcasting(batched: tuple[jax.Array, jax.Array]) -> None:
+    xp, y = batched
+    x = jnp.linspace(xp[0], xp[-1], 4)
+    got = CubicSpline.fit(xp, y)(x)
+    assert got.shape == (4,)
+    for row in range(4):
+        np.testing.assert_allclose(got[row], CubicSpline.fit(xp, y[row])(x[row]))
+
+
+def test_unbatched_scalar_query() -> None:
+    xp = jnp.array([0.0, 1.0, 2.0, 3.0])
+    spline = CubicSpline.fit(xp, 2 * xp + 1)
+    np.testing.assert_allclose(spline(1.5), 4.0)
+    np.testing.assert_allclose(spline(-1.0), -1.0)
+
+
+def test_spline_reproduces_cubic_inside_range() -> None:
     xp = jnp.linspace(-1.0, 2.5, 8)
 
     def cubic(x: jax.Array) -> jax.Array:
@@ -65,36 +79,32 @@ def test_interp_extrap_reproduces_cubic_inside_range() -> None:
 
     xq = jnp.linspace(-1.0, 2.5, 50)
     np.testing.assert_allclose(
-        interp_extrap(xq, xp, cubic(xp)), cubic(xq), rtol=1e-10, atol=1e-10
+        CubicSpline.fit(xp, cubic(xp))(xq), cubic(xq), rtol=1e-10, atol=1e-10
     )
 
 
 @pytest.mark.parametrize("edge_index", [0, -1], ids=["low", "high"])
-def test_interp_extrap_is_c1_with_linear_tails(edge_index: int) -> None:
+def test_spline_is_c1_with_linear_tails(edge_index: int) -> None:
     xp = jnp.linspace(0.0, 3.0, 12)
     fp = jnp.sin(xp)
     edge = xp[edge_index]
-
-    def f(x: jax.Array) -> jax.Array:
-        return interp_extrap(x, xp, fp)
-
-    df = jax.grad(f)
+    spline = CubicSpline.fit(xp, fp)
+    df = jax.grad(spline)
 
     eps = 1e-5
-    vals = jnp.array([f(edge - eps), f(edge), f(edge + eps)])
+    vals = jnp.array([spline(edge - eps), spline(edge), spline(edge + eps)])
     derivs = jnp.array([df(edge - eps), df(edge), df(edge + eps)])
     np.testing.assert_allclose(vals, vals[1], atol=1e-4)
     np.testing.assert_allclose(derivs, derivs[1], atol=1e-4)
 
     far = edge - 2.0 if edge_index == 0 else edge + 2.0
-    np.testing.assert_allclose(f(far), fp[edge_index] + df(edge) * (far - edge))
+    np.testing.assert_allclose(spline(far), fp[edge_index] + df(edge) * (far - edge))
 
 
-def test_interp_extrap_rows_handles_two_knots() -> None:
+def test_spline_with_two_knots_is_linear() -> None:
     xp = jnp.array([1.0, 3.0])
-    rows = jnp.array([[2.0, 6.0], [5.0, 1.0]])
-    xq = jnp.array([0.0, 2.0, 4.0, 2.0])
-    idx = jnp.array([0, 0, 0, 1])
+    y = jnp.array([[2.0, 6.0], [5.0, 1.0]])
+    x = jnp.array([[0.0], [2.0], [4.0]])
     np.testing.assert_allclose(
-        interp_extrap_rows(xq, idx, xp, rows), jnp.array([0.0, 4.0, 8.0, 3.0])
+        CubicSpline.fit(xp, y)(x), [[0.0, 7.0], [4.0, 3.0], [8.0, -1.0]]
     )

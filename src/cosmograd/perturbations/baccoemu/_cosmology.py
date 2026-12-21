@@ -27,10 +27,10 @@ from ._power import (
     K_PIVOT,
     NU_DENSITY,
     amplitudes,
-    interp_extrap_rows,
     linear_log_pk,
     nonlinear_boost,
 )
+from ._spline import CubicSpline
 
 __all__ = ["BaccoEmu", "BaccoEmuParameters"]
 
@@ -239,12 +239,9 @@ class BaccoEmu[B: Background](KRangeExtrapolation):
         ``table`` runs once per element of ``z`` before broadcasting.
         """
         z = jnp.asarray(z)
-        shape = jnp.broadcast_shapes(k_h.shape, z.shape)
-        rows = jax.vmap(table)(z.ravel())
-        index = jnp.broadcast_to(jnp.arange(z.size).reshape(z.shape), shape)
-        log_k = jnp.broadcast_to(jnp.log(k_h), shape)
-        xp = jnp.asarray(log_k_grid)
-        return interp_extrap_rows(log_k, index, xp, rows)
+        rows = jax.vmap(table)(z.ravel()).reshape(*z.shape, -1)
+        spline = CubicSpline.fit(jnp.asarray(log_k_grid), rows)
+        return spline(jnp.log(k_h))
 
     def _k_h(self, k: Real[ArrayLike, "*shape"] | None) -> Float[Array, "*shape"]:
         """Wavenumber in h/Mpc; the largest scale of the linear grid for ``None``."""

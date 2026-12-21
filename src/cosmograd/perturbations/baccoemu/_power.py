@@ -166,7 +166,7 @@ def nonlinear_boost(
     log_k_lin = jnp.log(emu.k_lin)
     log_k_nl = jnp.log(emu.k_nl)
     pk_cold = jnp.exp(log_pk_cold)
-    pk_cold_nl = jnp.exp(CubicSpline.fit(log_k_lin, log_pk_cold)(log_k_nl))
+    pk_cold_nl = jnp.exp(CubicSpline(log_k_lin, log_pk_cold)(log_k_nl))
 
     log_ratio = emu.no_wiggles(_stack(p, LINEAR_KEYS)) + emu.no_wiggles_mean
     log_ratio = jnp.where(emu.k_lin > _K_NOWIGGLE_MAX, 0.0, log_ratio)
@@ -184,5 +184,5 @@ def nonlinear_boost(
 
     omega_nu = p["neutrino_mass"] / NU_DENSITY / p["hubble"] ** 2
     f_nu = omega_nu / (p["omega_cold"] + omega_nu)
-    pk_nl = jnp.exp(CubicSpline.fit(log_k_lin, log_pk)(log_k_nl))
+    pk_nl = jnp.exp(CubicSpline(log_k_lin, log_pk)(log_k_nl))
     return ((1 - f_nu) ** 2 * (q * pk_smeared - pk_cold_nl) + pk_nl) / pk_nl

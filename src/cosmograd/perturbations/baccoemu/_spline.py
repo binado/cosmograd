@@ -1,7 +1,7 @@
 """Cubic splines with linear tails, batched over leading axes of the values."""
 
+import dataclasses
 import math
-from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -60,14 +60,16 @@ def _knot_slopes(xp: Float[Array, " n"], y: Float[Array, "m n"]) -> Float[Array,
     return jnp.concatenate([s_first, inner, s_last], axis=1)
 
 
-class CubicSpline(NamedTuple):
+@jax.tree_util.register_dataclass
+@dataclasses.dataclass(frozen=True)
+class CubicSpline:
     """Not-a-knot cubic spline that continues linearly beyond its end knots.
 
     Outside ``[xp[0], xp[-1]]`` the spline follows its endpoint tangent, so
     values and first derivatives are continuous everywhere. The values may
     carry leading batch axes, one independent spline each; evaluation
     broadcasts the query points against them, so each point is interpolated
-    with the spline of its own batch element. Build one with :meth:`fit`.
+    with the spline of its own batch element.
 
     Attributes
     ----------
@@ -75,19 +77,19 @@ class CubicSpline(NamedTuple):
         Strictly increasing knots, shape ``(n,)``, at least two.
     y : Array
         Values at the knots, shape ``(*batch, n)``.
-    slopes : Array
-        Spline slopes at the knots, same shape as ``y``.
+    slopes : Array, optional
+        Spline slopes at the knots, same shape as ``y``. Computed from ``xp``
+        and ``y`` when omitted; pass it only to rebuild a fitted spline.
     """
 
     xp: Float[Array, " n"]
     y: Float[Array, "*batch n"]
-    slopes: Float[Array, "*batch n"]
+    slopes: Float[Array, "*batch n"] | None = None
 
-    @classmethod
-    def fit(cls, xp: Float[Array, " n"], y: Float[Array, "*batch n"]) -> "CubicSpline":
-        """Fit one spline per batch element of ``y`` on the knots ``xp``."""
-        slopes = _knot_slopes(xp, y.reshape(-1, xp.size)).reshape(y.shape)
-        return cls(xp, y, slopes)
+    def __post_init__(self) -> None:
+        if self.slopes is None:
+            slopes = _knot_slopes(self.xp, self.y.reshape(-1, self.xp.size))
+            object.__setattr__(self, "slopes", slopes.reshape(self.y.shape))
 
     def __call__(self, x: Real[ArrayLike, "*#batch"]) -> Float[Array, "*batch"]:
         """Evaluate at ``x``, broadcast against the batch shape of the spline.
@@ -102,7 +104,8 @@ class CubicSpline(NamedTuple):
         Array
             Values with the broadcast shape of ``x`` and the batch axes.
         """
-        xp, y, slopes = self
+        xp, y, slopes = self.xp, self.y, self.slopes
+        assert slopes is not None  # set by __post_init__
         n = xp.size
         batch = y.shape[:-1]
         shape = jnp.broadcast_shapes(jnp.shape(x), batch)

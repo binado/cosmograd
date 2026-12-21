@@ -240,7 +240,7 @@ class BaccoEmu[B: Background](KRangeExtrapolation):
         """
         z = jnp.asarray(z)
         rows = jax.vmap(table)(z.ravel()).reshape(*z.shape, -1)
-        spline = CubicSpline.fit(jnp.asarray(log_k_grid), rows)
+        spline = CubicSpline(jnp.asarray(log_k_grid), rows)
         return spline(jnp.log(k_h))
 
     def _k_h(self, k: Real[ArrayLike, "*shape"] | None) -> Float[Array, "*shape"]:

@@ -15,7 +15,7 @@ def test_spline_matches_interpax(n: int, spacing: str) -> None:
         xp = -1.0 + 3.5 * (jnp.geomspace(1.0, 1e4, n) - 1.0) / (1e4 - 1.0)
     y = jnp.asarray(np.random.default_rng(1).normal(size=(3, n)))
     ref = interpax.CubicSpline(xp, y.T, axis=0, extrapolate=True, check=False)
-    spline = CubicSpline.fit(xp, y)
+    spline = CubicSpline(xp, y)
 
     lo, hi = xp[0], xp[-1]
     x = jnp.concatenate(
@@ -43,19 +43,19 @@ def batched() -> tuple[jax.Array, jax.Array]:
 def test_outer_product_broadcasting(batched: tuple[jax.Array, jax.Array]) -> None:
     xp, y = batched
     x = jnp.linspace(xp[0] - 1.0, xp[-1] + 1.0, 15)
-    got = CubicSpline.fit(xp, y[:, None, :])(x)
+    got = CubicSpline(xp, y[:, None, :])(x)
     assert got.shape == (4, 15)
     for row in range(4):
-        np.testing.assert_allclose(got[row], CubicSpline.fit(xp, y[row])(x))
+        np.testing.assert_allclose(got[row], CubicSpline(xp, y[row])(x))
 
 
 def test_paired_broadcasting(batched: tuple[jax.Array, jax.Array]) -> None:
     xp, y = batched
     x = jnp.linspace(xp[0], xp[-1], 4)
-    got = CubicSpline.fit(xp, y)(x)
+    got = CubicSpline(xp, y)(x)
     assert got.shape == (4,)
     for row in range(4):
-        np.testing.assert_allclose(got[row], CubicSpline.fit(xp, y[row])(x[row]))
+        np.testing.assert_allclose(got[row], CubicSpline(xp, y[row])(x[row]))
 
 
 def test_gradient_with_outer_product_broadcasting(
@@ -65,10 +65,10 @@ def test_gradient_with_outer_product_broadcasting(
     x = jnp.linspace(xp[0] - 1.0, xp[-1] + 1.0, 15)
 
     def total(values: jax.Array) -> jax.Array:
-        return CubicSpline.fit(xp, values[:, None, :])(x).sum()
+        return CubicSpline(xp, values[:, None, :])(x).sum()
 
     def row_total(row: jax.Array) -> jax.Array:
-        return CubicSpline.fit(xp, row)(x).sum()
+        return CubicSpline(xp, row)(x).sum()
 
     got = jax.grad(total)(y)
     expected = jnp.stack([jax.grad(row_total)(row) for row in y])
@@ -77,7 +77,7 @@ def test_gradient_with_outer_product_broadcasting(
 
 def test_unbatched_scalar_query() -> None:
     xp = jnp.array([0.0, 1.0, 2.0, 3.0])
-    spline = CubicSpline.fit(xp, 2 * xp + 1)
+    spline = CubicSpline(xp, 2 * xp + 1)
     np.testing.assert_allclose(spline(1.5), 4.0)
     np.testing.assert_allclose(spline(-1.0), -1.0)
 
@@ -90,7 +90,7 @@ def test_spline_reproduces_cubic_inside_range() -> None:
 
     xq = jnp.linspace(-1.0, 2.5, 50)
     np.testing.assert_allclose(
-        CubicSpline.fit(xp, cubic(xp))(xq), cubic(xq), rtol=1e-10, atol=1e-10
+        CubicSpline(xp, cubic(xp))(xq), cubic(xq), rtol=1e-10, atol=1e-10
     )
 
 
@@ -99,7 +99,7 @@ def test_spline_is_c1_with_linear_tails(edge_index: int) -> None:
     xp = jnp.linspace(0.0, 3.0, 12)
     fp = jnp.sin(xp)
     edge = xp[edge_index]
-    spline = CubicSpline.fit(xp, fp)
+    spline = CubicSpline(xp, fp)
     df = jax.grad(spline)
 
     eps = 1e-5
@@ -117,5 +117,5 @@ def test_spline_with_two_knots_is_linear() -> None:
     y = jnp.array([[2.0, 6.0], [5.0, 1.0]])
     x = jnp.array([[0.0], [2.0], [4.0]])
     np.testing.assert_allclose(
-        CubicSpline.fit(xp, y)(x), [[0.0, 7.0], [4.0, 3.0], [8.0, -1.0]]
+        CubicSpline(xp, y)(x), [[0.0, 7.0], [4.0, 3.0], [8.0, -1.0]]
     )

@@ -1,5 +1,6 @@
 """Cubic splines with linear tails, batched over leading axes of the values."""
 
+import math
 from typing import NamedTuple
 
 import jax
@@ -20,28 +21,43 @@ def _knot_slopes(xp: Float[Array, " n"], y: Float[Array, "m n"]) -> Float[Array,
     if n == 3:
         curvature = (secant[:, 1:] - secant[:, :1]) / (xp[2] - xp[0])
         return secant[:, :1] + curvature * jnp.array([-dx[0], dx[0], dx[0] + 2 * dx[1]])
+    # Not-a-knot slopes s_0..s_{n-1} solve a tridiagonal system. With
+    # h_i = dx[i] and secant_i = (y_{i+1} - y_i) / h_i, interior knot i obeys
+    #   h_i s_{i-1} + 2 (h_{i-1} + h_i) s_i + h_{i-1} s_{i+1}
+    #       = 3 (h_i secant_{i-1} + h_{i-1} secant_i).
+    # The first and last rows are the not-a-knot conditions,
+    #   h_1 s_0 + span_lo s_1 = r_first,   span_hi s_{n-2} + h_{n-3} s_{n-1} = r_last,
+    # with span_lo = x_2 - x_0 and span_hi = x_{n-1} - x_{n-3}. Those two rows
+    # are not diagonally dominant, so solving the full system needs pivoting,
+    # which not every backend's tridiagonal solver does. Instead, solve each
+    # of them for the end slope and substitute it into its neighbouring row.
+    # Row 1 loses its s_0 term:
+    #   (2 (h_0 + h_1) - span_lo) s_1 + h_0 s_2 = b_1 - r_first,
+    # and 2 (h_0 + h_1) - span_lo = h_0 + h_1 because span_lo = h_0 + h_1.
+    # Row n-2 is treated the same way. The remaining system for s_1..s_{n-2}
+    # has |diagonal| > |off-diagonal| in every row, so it needs no pivoting.
     span_lo = xp[2] - xp[0]
     span_hi = xp[-1] - xp[-3]
-    diag = jnp.concatenate([dx[1:2], 2 * (dx[:-1] + dx[1:]), dx[-2:-1]])
-    lower = jnp.concatenate([jnp.zeros(1), dx[1:], span_hi[None]])
-    upper = jnp.concatenate([span_lo[None], dx[:-1], jnp.zeros(1)])
-    rhs = jnp.concatenate(
-        [
-            (
-                (dx[0] + 2 * span_lo) * dx[1] * secant[:, :1]
-                + dx[0] ** 2 * secant[:, 1:2]
-            )
-            / span_lo,
-            3 * (dx[1:] * secant[:, :-1] + dx[:-1] * secant[:, 1:]),
-            (
-                dx[-1] ** 2 * secant[:, -2:-1]
-                + (2 * span_hi + dx[-1]) * dx[-2] * secant[:, -1:]
-            )
-            / span_hi,
-        ],
-        axis=1,
+    r_first = (
+        (dx[0] + 2 * span_lo) * dx[1] * secant[:, :1] + dx[0] ** 2 * secant[:, 1:2]
+    ) / span_lo
+    r_last = (
+        dx[-1] ** 2 * secant[:, -2:-1]
+        + (2 * span_hi + dx[-1]) * dx[-2] * secant[:, -1:]
+    ) / span_hi
+
+    diag = jnp.concatenate(
+        [dx[:1] + dx[1:2], 2 * (dx[1:-2] + dx[2:-1]), dx[-2:-1] + dx[-1:]]
     )
-    return jax.lax.linalg.tridiagonal_solve(lower, diag, upper, rhs.T).T
+    lower = jnp.concatenate([jnp.zeros(1), dx[2:]])
+    upper = jnp.concatenate([dx[:-2], jnp.zeros(1)])
+    rhs = 3 * (dx[1:] * secant[:, :-1] + dx[:-1] * secant[:, 1:])
+    rhs = rhs.at[:, :1].add(-r_first).at[:, -1:].add(-r_last)
+
+    inner = jax.lax.linalg.tridiagonal_solve(lower, diag, upper, rhs.T).T
+    s_first = (r_first - span_lo * inner[:, :1]) / dx[1]
+    s_last = (r_last - span_hi * inner[:, -1:]) / dx[-2]
+    return jnp.concatenate([s_first, inner, s_last], axis=1)
 
 
 class CubicSpline(NamedTuple):
@@ -87,13 +103,19 @@ class CubicSpline(NamedTuple):
             Values with the broadcast shape of ``x`` and the batch axes.
         """
         xp, y, slopes = self
-        shape = jnp.broadcast_shapes(jnp.shape(x), y.shape[:-1])
+        n = xp.size
+        batch = y.shape[:-1]
+        shape = jnp.broadcast_shapes(jnp.shape(x), batch)
         x = jnp.broadcast_to(x, shape)
-        cell = jnp.clip(jnp.searchsorted(xp, x, side="right") - 1, 0, xp.size - 2)
+        cell = jnp.clip(jnp.searchsorted(xp, x, side="right") - 1, 0, n - 2)
+
+        # Number the splines and look up value ``[spline, knot]`` for every query.
+        # Indexing the flattened (spline, knot) table keeps the gradient with
+        # respect to ``y`` the size of ``y``, instead of one copy per query.
+        spline_id = jnp.broadcast_to(jnp.arange(math.prod(batch)).reshape(batch), shape)
 
         def at(a: Array, offset: int) -> Array:
-            a = jnp.broadcast_to(a, (*shape, xp.size))
-            return jnp.take_along_axis(a, (cell + offset)[..., None], axis=-1)[..., 0]
+            return a.reshape(-1, n)[spline_id, cell + offset]
 
         h = xp[cell + 1] - xp[cell]
         t = x - xp[cell]

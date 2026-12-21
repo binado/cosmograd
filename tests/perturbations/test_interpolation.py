@@ -5,12 +5,14 @@ import pytest
 
 from cosmograd.perturbations.baccoemu._spline import CubicSpline
 
-interpax = pytest.importorskip("interpax")
-
 
 @pytest.mark.parametrize("n", [2, 3, 4, 5, 12, 60])
-def test_spline_matches_interpax(n: int) -> None:
+@pytest.mark.parametrize("spacing", ["uniform", "geometric"])
+def test_spline_matches_interpax(n: int, spacing: str) -> None:
+    interpax = pytest.importorskip("interpax")
     xp = jnp.linspace(-1.0, 2.5, n)
+    if spacing == "geometric":
+        xp = -1.0 + 3.5 * (jnp.geomspace(1.0, 1e4, n) - 1.0) / (1e4 - 1.0)
     y = jnp.asarray(np.random.default_rng(1).normal(size=(3, n)))
     ref = interpax.CubicSpline(xp, y.T, axis=0, extrapolate=True, check=False)
     spline = CubicSpline.fit(xp, y)
@@ -54,6 +56,23 @@ def test_paired_broadcasting(batched: tuple[jax.Array, jax.Array]) -> None:
     assert got.shape == (4,)
     for row in range(4):
         np.testing.assert_allclose(got[row], CubicSpline.fit(xp, y[row])(x[row]))
+
+
+def test_gradient_with_outer_product_broadcasting(
+    batched: tuple[jax.Array, jax.Array],
+) -> None:
+    xp, y = batched
+    x = jnp.linspace(xp[0] - 1.0, xp[-1] + 1.0, 15)
+
+    def total(values: jax.Array) -> jax.Array:
+        return CubicSpline.fit(xp, values[:, None, :])(x).sum()
+
+    def row_total(row: jax.Array) -> jax.Array:
+        return CubicSpline.fit(xp, row)(x).sum()
+
+    got = jax.grad(total)(y)
+    expected = jnp.stack([jax.grad(row_total)(row) for row in y])
+    np.testing.assert_allclose(got, expected, atol=1e-12)
 
 
 def test_unbatched_scalar_query() -> None:

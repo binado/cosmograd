@@ -119,3 +119,14 @@ def test_spline_with_two_knots_is_linear() -> None:
     np.testing.assert_allclose(
         CubicSpline(xp, y)(x), [[0.0, 7.0], [4.0, 3.0], [8.0, -1.0]]
     )
+
+
+def test_spline_passes_through_jit_and_tree_map(
+    batched: tuple[jax.Array, jax.Array],
+) -> None:
+    xp, y = batched
+    spline = CubicSpline(xp, y)
+    x = jnp.linspace(xp[0] - 1.0, xp[-1] + 1.0, 4)
+    np.testing.assert_allclose(jax.jit(lambda s, q: s(q))(spline, x), spline(x))
+    emptied = jax.tree.map(lambda _: None, spline)
+    assert jax.tree.leaves(emptied) == []

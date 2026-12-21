@@ -2,6 +2,7 @@
 
 import dataclasses
 import math
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -60,7 +61,6 @@ def _knot_slopes(xp: Float[Array, " n"], y: Float[Array, "m n"]) -> Float[Array,
     return jnp.concatenate([s_first, inner, s_last], axis=1)
 
 
-@jax.tree_util.register_dataclass
 @dataclasses.dataclass(frozen=True)
 class CubicSpline:
     """Not-a-knot cubic spline that continues linearly beyond its end knots.
@@ -77,19 +77,18 @@ class CubicSpline:
         Strictly increasing knots, shape ``(n,)``, at least two.
     y : Array
         Values at the knots, shape ``(*batch, n)``.
-    slopes : Array, optional
-        Spline slopes at the knots, same shape as ``y``. Computed from ``xp``
-        and ``y`` when omitted; pass it only to rebuild a fitted spline.
+    slopes : Array
+        Spline slopes at the knots, same shape as ``y``. Fitted from ``xp``
+        and ``y`` on construction, not an argument.
     """
 
     xp: Float[Array, " n"]
     y: Float[Array, "*batch n"]
-    slopes: Float[Array, "*batch n"] | None = None
+    slopes: Float[Array, "*batch n"] = dataclasses.field(init=False)
 
     def __post_init__(self) -> None:
-        if self.slopes is None:
-            slopes = _knot_slopes(self.xp, self.y.reshape(-1, self.xp.size))
-            object.__setattr__(self, "slopes", slopes.reshape(self.y.shape))
+        slopes = _knot_slopes(self.xp, self.y.reshape(-1, self.xp.size))
+        object.__setattr__(self, "slopes", slopes.reshape(self.y.shape))
 
     def __call__(self, x: Real[ArrayLike, "*#batch"]) -> Float[Array, "*batch"]:
         """Evaluate at ``x``, broadcast against the batch shape of the spline.
@@ -105,7 +104,6 @@ class CubicSpline:
             Values with the broadcast shape of ``x`` and the batch axes.
         """
         xp, y, slopes = self.xp, self.y, self.slopes
-        assert slopes is not None  # set by __post_init__
         n = xp.size
         batch = y.shape[:-1]
         shape = jnp.broadcast_shapes(jnp.shape(x), batch)
@@ -131,3 +129,16 @@ class CubicSpline:
         lo = y[..., 0] + slopes[..., 0] * (x - xp[0])
         hi = y[..., -1] + slopes[..., -1] * (x - xp[-1])
         return jnp.where(x < xp[0], lo, jnp.where(x > xp[-1], hi, inner))
+
+
+def _unflatten(_: None, children: tuple[Any, Any, Any]) -> CubicSpline:
+    # Bypass __init__ so rebuilding a pytree reuses the fitted slopes.
+    spline = object.__new__(CubicSpline)
+    for name, child in zip(("xp", "y", "slopes"), children, strict=True):
+        object.__setattr__(spline, name, child)
+    return spline
+
+
+jax.tree_util.register_pytree_node(
+    CubicSpline, lambda s: ((s.xp, s.y, s.slopes), None), _unflatten
+)

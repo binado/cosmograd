@@ -7,7 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from cosmograd import FlatLCDM
+from cosmograd import EisensteinHu, FlatLCDM
 from cosmograd.constants import C_KM_S
 from cosmograd.perturbations._extrapolation import extrapolate_log_pk
 from cosmograd.perturbations.cosmopower import CosmoPower
@@ -119,6 +119,49 @@ def test_growth_matches_cosmopower_jax(cosmo: CosmoPower, z: float) -> None:
         rtol=1e-10,
     )
     np.testing.assert_allclose(cosmo.growth_rate(z), -0.5 * (1 + z) * slope, rtol=1e-10)
+
+
+@pytest.mark.parametrize("z", [5.0, 8.0, 12.0, 100.0])
+@pytest.mark.parametrize("extrapolate", [False, True])
+def test_high_redshift_matches_eisenstein_hu_ratio(
+    cosmo: CosmoPower, z: float, extrapolate: bool
+) -> None:
+    cosmo = replace(cosmo, extrapolate=extrapolate)
+    k = jnp.geomspace(1e-3, 1.0, 5)
+    eh = EisensteinHu(cosmo.background)
+    actual = cosmo.linear_matter_power_spectrum(
+        k, z
+    ) / cosmo.linear_matter_power_spectrum(k, 5.0)
+    expected = eh.linear_matter_power_spectrum(k, z) / eh.linear_matter_power_spectrum(
+        k, 5.0
+    )
+    np.testing.assert_allclose(actual, expected)
+
+
+@pytest.mark.parametrize("z", [8.0, 12.0, 100.0])
+def test_high_redshift_is_finite_and_jit_matches_eager(
+    cosmo: CosmoPower, z: float
+) -> None:
+    cosmo = replace(cosmo, extrapolate=True)
+    k = jnp.geomspace(1e-3, 1.0, 5)
+    power = cosmo.linear_matter_power_spectrum(k, z)
+    growth = cosmo.growth_function(z)
+    rate = cosmo.growth_rate(z)
+    assert jnp.all(jnp.isfinite(power))
+    assert jnp.all(jnp.isfinite(growth))
+    assert jnp.all(jnp.isfinite(rate))
+    np.testing.assert_allclose(
+        jax.jit(lambda c: c.linear_matter_power_spectrum(k, z))(cosmo), power
+    )
+    np.testing.assert_allclose(jax.jit(lambda c: c.growth_rate(z))(cosmo), rate)
+
+
+@pytest.mark.parametrize("z", [8.0, 12.0, 100.0])
+def test_growth_rate_matches_growth_derivative_above_emulator_range(
+    cosmo: CosmoPower, z: float
+) -> None:
+    derivative = jax.grad(lambda z_: jnp.log(cosmo.growth_function(z_)))(z)
+    np.testing.assert_allclose(cosmo.growth_rate(z), -(1 + z) * derivative, rtol=1e-6)
 
 
 def test_weights_are_captured_once(cosmo: CosmoPower) -> None:

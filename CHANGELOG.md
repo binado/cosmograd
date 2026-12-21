@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- CosmoPower linear power and growth above redshift 5 continue with the
+  Eisenstein–Hu ratio instead of returning NaN above the linear-growth ODE
+  start. The continuation is now finite at any redshift.
+- `linear_growth` accepts `initial="meszaros"` to start from the
+  radiation+matter growing mode, extending accurate scale-independent growth
+  into the radiation era.
+
 ## [0.3.3] - 2026-12-10
 
 - CosmoPower evaluates its networks from one cached set of JAX arrays, so a

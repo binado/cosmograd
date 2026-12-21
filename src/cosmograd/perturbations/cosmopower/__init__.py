@@ -23,7 +23,7 @@ from jaxtyping import Float, Real
 from ...background import Background
 from ...constants import C_KM_S
 from .._extrapolation import KRangeExtrapolation
-from ..growth import linear_growth, matter_domination_scale_factor
+from ..eisenstein_hu import EisensteinHu
 from ._emulator import forward, load_cosmopower, load_emulator, load_state
 
 __all__ = ["CosmoPower", "CosmoPowerParameters", "load_cosmopower"]
@@ -124,12 +124,14 @@ class CosmoPower[B: Background](KRangeExtrapolation):
       By default the spectrum is held at its value at the nearest end.
 
     Above ``z = 5``, linear power uses the spectrum at ``z = 5`` scaled by
-    :math:`[D_{\\mathrm{ODE}}(z) / D_{\\mathrm{ODE}}(5)]^2`. The ODE uses the
-    supplied background and starts at the scale factor selected by
-    :func:`~cosmograd.perturbations.growth.matter_domination_scale_factor`.
-    Redshifts before that epoch return NaN. The power and growth factor are
-    continuous at the boundary, where the growth rate takes the emulator
-    value and may jump.
+    the Eisenstein–Hu ratio :math:`P_{\\mathrm{EH}}(k, z) / P_{\\mathrm{EH}}(k, 5)`
+    of :class:`~cosmograd.EisensteinHu` on the supplied background. The
+    Eisenstein–Hu transfer function is redshift independent, so the ratio is
+    the squared ratio of their growth functions. That growth is the
+    background's linear-growth ODE down to the matter-domination scale
+    factor and :math:`D \\propto a` before it, so the continuation is finite
+    at any redshift. The power and growth factor are continuous at ``z = 5``,
+    where the growth rate takes the emulator value and may jump.
 
     With ``nonlinear=True``, :meth:`matter_power_spectrum` evaluates both
     emulators at the requested redshift. Its predictions above ``z = 5``
@@ -260,18 +262,11 @@ class CosmoPower[B: Background](KRangeExtrapolation):
 
     def _log_growth_correction(self, z: Array, above: Array) -> Array:
         """Return the log-power correction for redshifts above the training range."""
-        a_initial = matter_domination_scale_factor(self.background)
-        # Use the solver's log-scale-factor coordinates at the initial endpoint.
-        supported = -jnp.log1p(z) >= jnp.log(a_initial)
-        z_solve = jnp.where(above & supported, z, _Z_MAX)
-        d, _ = linear_growth(
-            self.background,
-            jnp.append(z_solve.ravel(), _Z_MAX),
-            normalize=False,
-            a_initial=a_initial,
-        )
+        eh = EisensteinHu(self.background)
+        z_solve = jnp.where(above, z, _Z_MAX)
+        d = eh.growth_function(jnp.append(z_solve.ravel(), _Z_MAX))
         correction = 2 * (jnp.log(d[:-1].reshape(z.shape)) - jnp.log(d[-1]))
-        return jnp.where(above, jnp.where(supported, correction, jnp.nan), 0.0)
+        return jnp.where(above, correction, 0.0)
 
     def _log_power(self, k: ArrayLike, z: ArrayLike, nonlinear: bool) -> Array:
         """:math:`\\ln P(k, z)`: linear spectrum, extrapolated if enabled, plus boost."""
@@ -327,7 +322,8 @@ class CosmoPower[B: Background](KRangeExtrapolation):
             Wavenumber in 1/Mpc, positive.
         z : ArrayLike
             Non-negative redshift. Broadcast elementwise against ``k``.
-            Above ``z = 5``, use the ODE continuation described on the class.
+            Above ``z = 5``, use the Eisenstein–Hu continuation described on
+            the class.
 
         Returns
         -------
@@ -352,7 +348,7 @@ class CosmoPower[B: Background](KRangeExtrapolation):
         Parameters
         ----------
         z : ArrayLike
-            Non-negative redshift, with ODE continuation above ``z = 5``.
+            Non-negative redshift, with Eisenstein–Hu continuation above ``z = 5``.
         k : ArrayLike, optional
             Wavenumber in 1/Mpc. ``None`` uses ``k_growth``.
 
@@ -378,7 +374,7 @@ class CosmoPower[B: Background](KRangeExtrapolation):
         Parameters
         ----------
         z : ArrayLike
-            Non-negative redshift, with ODE continuation above ``z = 5``.
+            Non-negative redshift, with Eisenstein–Hu continuation above ``z = 5``.
         k : ArrayLike, optional
             Wavenumber in 1/Mpc. ``None`` uses ``k_growth``.
 

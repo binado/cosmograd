@@ -18,7 +18,7 @@ from jaxtyping import Float, Real
 from cosmograd import FlatLCDM
 from cosmograd.perturbations import linear_growth, matter_domination_scale_factor
 
-from ..background.reference import EinsteinDeSitter
+from ..background.reference import EinsteinDeSitter, camb_results
 
 
 @partial(
@@ -118,6 +118,81 @@ def test_growth_rate_derivative(smooth_background: SmoothWCDM, z: float) -> None
     derivative = jax.grad(lambda z_: jnp.log(linear_growth(bg, z_)[0]))(z)
     _, f = linear_growth(bg, z)
     np.testing.assert_allclose(f, -(1 + z) * derivative, rtol=1e-6)
+
+
+def test_meszaros_matches_matter_initialization_without_radiation() -> None:
+    bg = FlatLCDM(H0=70.0, omega_m=0.3, t_cmb=0.0)
+    z = jnp.array([0.0, 1.0, 10.0, 100.0])
+    matter_d, matter_f = linear_growth(bg, z)
+    meszaros_d, meszaros_f = linear_growth(bg, z, initial="meszaros")
+    np.testing.assert_allclose(meszaros_d, matter_d, rtol=1e-7)
+    np.testing.assert_allclose(meszaros_f, matter_f, rtol=1e-7)
+
+
+def test_meszaros_extends_growth_through_the_radiation_era() -> None:
+    bg = FlatLCDM(H0=67.36, omega_m=0.3153, omega_b=0.0493, n_s=0.9649, ln10as=3.044)
+    z = jnp.array([10000.0, 5000.0, 2000.0, 1000.0, 500.0, 100.0, 20.0, 0.0])
+    d, f = linear_growth(bg, z, a_initial=1e-5, initial="meszaros")
+    assert jnp.all(jnp.isfinite(d)) & jnp.all(d > 0)
+    assert jnp.all(jnp.diff(d) > 0)
+    assert jnp.all(jnp.isfinite(f)) & jnp.all((f > 0) & (f < 1))
+
+
+@pytest.mark.parametrize("z", [20.0, 500.0, 5000.0])
+def test_meszaros_growth_rate_matches_derivative(z: float) -> None:
+    bg = FlatLCDM(H0=67.36, omega_m=0.3153)
+
+    def growth(z_: Array) -> Array:
+        return linear_growth(bg, z_, a_initial=1e-5, initial="meszaros")[0]
+
+    derivative = jax.grad(lambda z_: jnp.log(growth(z_)))(z)
+    _, f = linear_growth(bg, z, a_initial=1e-5, initial="meszaros")
+    np.testing.assert_allclose(f, -(1 + z) * derivative, rtol=1e-5)
+
+
+def test_meszaros_jit_vmap_and_parameter_gradient() -> None:
+    bg = FlatLCDM(H0=67.0, omega_m=0.31, omega_b=0.049, n_s=0.965, ln10as=3.044)
+    z = jnp.array([0.0, 20.0, 1000.0])
+
+    def growth(background: Any) -> Any:
+        return linear_growth(background, z, a_initial=1e-5, initial="meszaros")
+
+    expected = growth(bg)
+    jitted = jax.jit(growth)(bg)
+    np.testing.assert_allclose(jitted[0], expected[0])
+    np.testing.assert_allclose(jitted[1], expected[1])
+
+    second = replace(bg, omega_m=bg.omega_m + 0.01)
+    second_result = growth(second)
+    batch = jax.tree.map(lambda a, b: jnp.stack([a, b]), bg, second)
+    actual = jax.jit(jax.vmap(growth))(batch)
+    np.testing.assert_allclose(actual[0], jnp.stack([expected[0], second_result[0]]))
+    np.testing.assert_allclose(actual[1], jnp.stack([expected[1], second_result[1]]))
+
+    gradient = jax.jit(
+        jax.grad(
+            lambda b: jnp.log(
+                linear_growth(b, 1000.0, a_initial=1e-5, initial="meszaros")[0]
+            )
+        )
+    )(bg)
+    assert jnp.isfinite(gradient.H0) & (gradient.H0 != 0)
+    assert jnp.isfinite(gradient.omega_m) & (gradient.omega_m != 0)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("z", [20.0, 50.0, 100.0])
+def test_meszaros_growth_ratio_matches_camb(z: float) -> None:
+    pytest.importorskip("camb")
+    bg = FlatLCDM(H0=67.36, omega_m=0.3153, omega_b=0.0493, n_s=0.9649, ln10as=3.044)
+    results = camb_results(bg, power=True, kmax=2.0, zs=(5.0, z))
+    power = results.get_matter_power_interpolator(
+        nonlinear=False, hubble_units=False, k_hunit=False
+    )
+    k = 0.1
+    expected = power.P(z, k) / power.P(5.0, k)
+    d, _ = linear_growth(bg, jnp.array([5.0, z]), a_initial=1e-5, initial="meszaros")
+    np.testing.assert_allclose((d[1] / d[0]) ** 2, expected, rtol=1e-2)
 
 
 def test_default_jax_precision() -> None:

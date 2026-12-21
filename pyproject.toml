@@ -40,7 +40,6 @@ cosmopower = [
 ]
 bacco = [
     "baccoemu>=2.3.0",
-    "interpax>=0.3.15",
     "platformdirs>=4.0",
 ]
 
@@ -61,6 +60,7 @@ notebook = [
 ref = [
     "camb>=1.6.5",
     "cloelib>=0.11",
+    "interpax>=0.3.15",
     "jax-cosmo>=0.1.0",
     # jax-cosmo imports pkg_resources, which setuptools 82 removed.
     "setuptools<81",

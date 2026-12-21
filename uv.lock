@@ -490,7 +490,6 @@ dependencies = [
 [package.optional-dependencies]
 bacco = [
     { name = "baccoemu" },
-    { name = "interpax" },
     { name = "platformdirs" },
 ]
 cosmopower = [
@@ -503,6 +502,7 @@ dev = [
     { name = "camb" },
     { name = "cloelib" },
     { name = "cosmograd", extra = ["bacco", "cosmopower"] },
+    { name = "interpax" },
     { name = "jax-cosmo" },
     { name = "prek" },
     { name = "pytest" },
@@ -522,6 +522,7 @@ notebook = [
 ref = [
     { name = "camb" },
     { name = "cloelib" },
+    { name = "interpax" },
     { name = "jax-cosmo" },
     { name = "setuptools" },
 ]
@@ -536,7 +537,6 @@ requires-dist = [
     { name = "baccoemu", marker = "extra == 'bacco'", specifier = ">=2.3.0" },
     { name = "cosmopower-jax", marker = "extra == 'cosmopower'", specifier = ">=0.5.8" },
     { name = "diffrax", specifier = ">=0.7.2" },
-    { name = "interpax", marker = "extra == 'bacco'", specifier = ">=0.3.15" },
     { name = "jax", specifier = ">=0.10" },
     { name = "jaxtyping", specifier = ">=0.3.11" },
     { name = "numpy", specifier = ">2.0" },
@@ -550,6 +550,7 @@ dev = [
     { name = "camb", specifier = ">=1.6.5" },
     { name = "cloelib", specifier = ">=0.11" },
     { name = "cosmograd", extras = ["bacco", "cosmopower"], editable = "." },
+    { name = "interpax", specifier = ">=0.3.15" },
     { name = "jax-cosmo", specifier = ">=0.1.0" },
     { name = "prek", specifier = ">=0.5.3" },
     { name = "pytest", specifier = ">=9.1.1" },
@@ -569,6 +570,7 @@ notebook = [
 ref = [
     { name = "camb", specifier = ">=1.6.5" },
     { name = "cloelib", specifier = ">=0.11" },
+    { name = "interpax", specifier = ">=0.3.15" },
     { name = "jax-cosmo", specifier = ">=0.1.0" },
     { name = "setuptools", specifier = "<81" },
 ]

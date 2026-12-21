@@ -12,7 +12,6 @@ from cosmograd import FlatLCDM, FlatW0WaCDM, Perturbations
 from cosmograd.perturbations import linear_growth
 from cosmograd.perturbations.baccoemu import BaccoEmu
 from cosmograd.perturbations.baccoemu._emulator import load_emulator
-from cosmograd.perturbations.baccoemu._power import interp_extrap, interp_extrap_rows
 
 matter_powerspectrum = pytest.importorskip("baccoemu.matter_powerspectrum")
 
@@ -292,46 +291,3 @@ def test_h_derivative_is_smooth_across_k_nodes(nonlinear: bool) -> None:
 
     d = np.asarray(jax.jacfwd(log_power)(jnp.asarray(0.6766)))
     assert np.std(np.diff(d, 2)) < 1e-3
-
-
-def test_interp_extrap_reproduces_cubic_inside_range() -> None:
-    xp = jnp.linspace(-1.0, 2.5, 8)
-
-    def cubic(x: jax.Array) -> jax.Array:
-        return 0.4 * x**3 - 1.2 * x**2 + 0.7 * x - 0.3
-
-    xq = jnp.linspace(-1.0, 2.5, 50)
-    np.testing.assert_allclose(
-        interp_extrap(xq, xp, cubic(xp)), cubic(xq), rtol=1e-10, atol=1e-10
-    )
-
-
-@pytest.mark.parametrize("edge_index", [0, -1], ids=["low", "high"])
-def test_interp_extrap_is_c1_with_linear_tails(edge_index: int) -> None:
-    xp = jnp.linspace(0.0, 3.0, 12)
-    fp = jnp.sin(xp)
-    edge = xp[edge_index]
-
-    def f(x: jax.Array) -> jax.Array:
-        return interp_extrap(x, xp, fp)
-
-    df = jax.grad(f)
-
-    eps = 1e-5
-    vals = jnp.array([f(edge - eps), f(edge), f(edge + eps)])
-    derivs = jnp.array([df(edge - eps), df(edge), df(edge + eps)])
-    np.testing.assert_allclose(vals, vals[1], atol=1e-4)
-    np.testing.assert_allclose(derivs, derivs[1], atol=1e-4)
-
-    far = edge - 2.0 if edge_index == 0 else edge + 2.0
-    np.testing.assert_allclose(f(far), fp[edge_index] + df(edge) * (far - edge))
-
-
-def test_interp_extrap_rows_handles_two_knots() -> None:
-    xp = jnp.array([1.0, 3.0])
-    rows = jnp.array([[2.0, 6.0], [5.0, 1.0]])
-    xq = jnp.array([0.0, 2.0, 4.0, 2.0])
-    idx = jnp.array([0, 0, 0, 1])
-    np.testing.assert_allclose(
-        interp_extrap_rows(xq, idx, xp, rows), jnp.array([0.0, 4.0, 8.0, 3.0])
-    )

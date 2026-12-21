@@ -48,7 +48,7 @@ The nonlinear pipeline:
 
 from collections.abc import Mapping
 
-import interpax
+import jax
 import jax.numpy as jnp
 from jax import Array
 from jaxtyping import Float, Int
@@ -83,6 +83,46 @@ NU_DENSITY = 93.14
 _K_NOWIGGLE_MAX = 0.8  # h/Mpc, above which P_nw = P_lin
 
 
+def _knot_slopes(
+    xp: Float[Array, " n"], rows: Float[Array, "m n"]
+) -> tuple[Float[Array, "m n"], Float[Array, "m n-1"]]:
+    """Not-a-knot cubic spline slopes at the knots, and the secant slopes."""
+    n = xp.size
+    dx = jnp.diff(xp)
+    secant = jnp.diff(rows, axis=1) / dx
+    if n == 2:
+        return jnp.concatenate([secant, secant], axis=1), secant
+    if n == 3:
+        curvature = (secant[:, 1:] - secant[:, :1]) / (xp[2] - xp[0])
+        slopes = secant[:, :1] + curvature * jnp.array(
+            [-dx[0], dx[0], dx[0] + 2 * dx[1]]
+        )
+        return slopes, secant
+    span_lo = xp[2] - xp[0]
+    span_hi = xp[-1] - xp[-3]
+    diag = jnp.concatenate([dx[1:2], 2 * (dx[:-1] + dx[1:]), dx[-2:-1]])
+    lower = jnp.concatenate([jnp.zeros(1), dx[1:], span_hi[None]])
+    upper = jnp.concatenate([span_lo[None], dx[:-1], jnp.zeros(1)])
+    rhs = jnp.concatenate(
+        [
+            (
+                (dx[0] + 2 * span_lo) * dx[1] * secant[:, :1]
+                + dx[0] ** 2 * secant[:, 1:2]
+            )
+            / span_lo,
+            3 * (dx[1:] * secant[:, :-1] + dx[:-1] * secant[:, 1:]),
+            (
+                dx[-1] ** 2 * secant[:, -2:-1]
+                + (2 * span_hi + dx[-1]) * dx[-2] * secant[:, -1:]
+            )
+            / span_hi,
+        ],
+        axis=1,
+    )
+    slopes = jax.lax.linalg.tridiagonal_solve(lower, diag, upper, rhs.T).T
+    return slopes, secant
+
+
 def interp_extrap_rows(
     x: Float[Array, "*shape"],
     index: Int[Array, "*shape"],
@@ -92,8 +132,9 @@ def interp_extrap_rows(
     """Evaluate per-row cubic splines at ``(x, index)`` with linear end tails.
 
     Each row of ``rows`` is interpolated with a not-a-knot cubic spline on
-    ``xp``. Outside ``[xp[0], xp[-1]]`` each row continues along its endpoint
-    tangent, keeping values and first derivatives continuous everywhere.
+    ``xp``, fitted once per row. Outside ``[xp[0], xp[-1]]`` each row continues
+    along its endpoint tangent, keeping values and first derivatives continuous
+    everywhere.
 
     Parameters
     ----------
@@ -111,17 +152,19 @@ def interp_extrap_rows(
     Array
         Interpolated or extrapolated values, with the shape of ``x``.
     """
-    cs = interpax.CubicSpline(xp, rows.T, axis=0, extrapolate=True, check=False)
-    # Keep derivative = 1 at the endpoints (jnp.clip zeroes it there).
-    x_safe = jnp.where((x < xp[0]) | (x > xp[-1]), xp[0], x)
-    cell = jnp.clip(jnp.searchsorted(xp, x_safe, side="right") - 1, 0, xp.size - 2)
-    dx = x_safe - xp[cell]
-    c0, c1, c2, c3 = cs.c[:, cell, index]
-    inner = ((c0 * dx + c1) * dx + c2) * dx + c3
-    slope_lo = cs(xp[0], nu=1)
-    slope_hi = cs(xp[-1], nu=1)
-    lo = rows[index, 0] + slope_lo[index] * (x - xp[0])
-    hi = rows[index, -1] + slope_hi[index] * (x - xp[-1])
+    slopes, secant = _knot_slopes(xp, rows)
+    cell = jnp.clip(jnp.searchsorted(xp, x, side="right") - 1, 0, xp.size - 2)
+    h = xp[cell + 1] - xp[cell]
+    t = x - xp[cell]
+    y0 = rows[index, cell]
+    s0 = slopes[index, cell]
+    s1 = slopes[index, cell + 1]
+    sec = secant[index, cell]
+    c1 = (3 * sec - 2 * s0 - s1) / h
+    c0 = (s0 + s1 - 2 * sec) / h**2
+    inner = ((c0 * t + c1) * t + s0) * t + y0
+    lo = rows[index, 0] + slopes[index, 0] * (x - xp[0])
+    hi = rows[index, -1] + slopes[index, -1] * (x - xp[-1])
     return jnp.where(x < xp[0], lo, jnp.where(x > xp[-1], hi, inner))
 
 

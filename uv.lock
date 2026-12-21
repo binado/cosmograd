@@ -508,6 +508,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-xdist" },
     { name = "ruff" },
+    { name = "scipy" },
     { name = "setuptools" },
     { name = "ty" },
 ]
@@ -524,6 +525,7 @@ ref = [
     { name = "cloelib" },
     { name = "interpax" },
     { name = "jax-cosmo" },
+    { name = "scipy" },
     { name = "setuptools" },
 ]
 test = [
@@ -556,6 +558,7 @@ dev = [
     { name = "pytest", specifier = ">=9.1.1" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
     { name = "ruff", specifier = ">=0.16.0" },
+    { name = "scipy", specifier = ">=1.11" },
     { name = "setuptools", specifier = "<81" },
     { name = "ty", specifier = ">=0.0.83" },
 ]
@@ -572,6 +575,7 @@ ref = [
     { name = "cloelib", specifier = ">=0.11" },
     { name = "interpax", specifier = ">=0.3.15" },
     { name = "jax-cosmo", specifier = ">=0.1.0" },
+    { name = "scipy", specifier = ">=1.11" },
     { name = "setuptools", specifier = "<81" },
 ]
 test = [

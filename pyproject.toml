@@ -33,6 +33,7 @@ classifiers = [
 Homepage = "https://github.com/binado/cosmograd"
 Repository = "https://github.com/binado/cosmograd.git"
 Issues = "https://github.com/binado/cosmograd/issues"
+Documentation = "https://cosmograd.readthedocs.io/en/latest/"
 
 [project.optional-dependencies]
 cosmopower = [
@@ -78,6 +79,12 @@ test = [
     "beartype>=0.23.1",
     "pytest>=9.1.1",
     "pytest-xdist>=3.8.0",
+]
+docs = [
+    "matplotlib>=3.10",
+    "platformdirs>=4.0",
+    "pydata-sphinx-theme>=0.21.0",
+    "sphinx>=8.2",
 ]
 
 [tool.pytest.ini_options]

@@ -5,12 +5,6 @@ References
 .. [EH98] Eisenstein, D. J. & Hu, W. (1998), "Baryonic Features in the Matter
    Transfer Function", ApJ 496, 605–614. https://doi.org/10.1086/305424
    Open manuscript: https://arxiv.org/abs/astro-ph/9709112
-.. [Heath77] Heath, D. J. (1977), "The growth of density perturbations in zero
-   pressure Friedmann–Lemaître universes", MNRAS 179, 351–358.
-   https://doi.org/10.1093/mnras/179.3.351
-.. [Hamilton01] Hamilton, A. J. S. (2001), "Formulae for growth factors in
-   expanding universes containing matter and a cosmological constant",
-   MNRAS 322, 419–425. https://arxiv.org/abs/astro-ph/0006089
 .. [SmithAngulo19] Smith, R. E. & Angulo, R. E. (2019), "Precision modelling of
    the matter power spectrum in a Planck-like Universe", MNRAS 486, 1448–1479.
    https://arxiv.org/abs/1807.00040
@@ -146,7 +140,7 @@ def _transfer(
 @jax.tree_util.register_dataclass
 @dataclass(frozen=True)
 class EisensteinHu[B: Background]:
-    """EH98 linear perturbations around a flat cosmology.
+    """[EH98]_ linear perturbations around a flat cosmology.
 
     Parameters
     ----------

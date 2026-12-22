@@ -2,6 +2,9 @@
 
 Differentiable cosmology in JAX, with interchangeable background and perturbation models.
 
+Full user guides and the API reference are available on
+[Read the Docs](https://cosmograd.readthedocs.io/en/latest/).
+
 ## Installation
 
 ```console

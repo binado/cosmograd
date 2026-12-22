@@ -1,5 +1,7 @@
 """Scale-independent linear growth on a supplied expansion history."""
 
+from typing import Literal
+
 import diffrax
 import jax
 import jax.numpy as jnp
@@ -66,6 +68,7 @@ def linear_growth(
     *,
     normalize: bool = True,
     a_initial: Real[ArrayLike, ""] = 1e-3,
+    initial: Literal["matter", "meszaros"] = "matter",
     rtol: float | None = None,
     atol: float | None = None,
     max_steps: int = 512,
@@ -80,17 +83,29 @@ def linear_growth(
     z : ArrayLike
         Redshifts in [0, 1/a_initial - 1], in any order and shape.
     normalize : bool, default True
-        Return D(z)/D(0). If False, retain the matter-era normalization D = a
-        at the initial scale factor. Does not affect f. Static.
+        Return D(z)/D(0). If False, retain the initial normalization D = a at
+        the initial scale factor. Does not affect f. Static. With
+        ``initial="meszaros"``, the unnormalized amplitude depends on
+        ``a_initial`` and is not D = a in the matter era.
     a_initial : ArrayLike, default 0.001
-        Initial scale factor, in (0, 1). Must lie in matter domination, with
-        negligible radiation, curvature and dark energy. Initial conditions
-        are D = a and dD/d ln a = a. The
-        default (z = 999) is appropriate only for radiation-free backgrounds
-        (``t_cmb=0``); backgrounds with radiation need a larger value, bounded
-        above by the requirement that dark energy and curvature stay
-        negligible. :func:`matter_domination_scale_factor` returns the best
-        compromise.
+        Initial scale factor, in (0, 1), at or below ``1 / (1 + z_max)``.
+        With ``initial="matter"`` it must lie in matter domination, with
+        negligible radiation, curvature and dark energy. The default (z = 999)
+        is appropriate only for radiation-free backgrounds (``t_cmb=0``);
+        backgrounds with radiation need a larger value, bounded above by the
+        requirement that dark energy and curvature stay negligible.
+        :func:`matter_domination_scale_factor` returns the best compromise.
+        With ``initial="meszaros"`` it must lie where matter and radiation
+        dominate, with negligible curvature and dark energy. ``1e-5`` is a good
+        choice, covering z up to about 1e5. Much smaller values lose precision
+        without raising: keep it at least ``1e-8`` in float64 and ``1e-6`` in
+        float32.
+    initial : {"matter", "meszaros"}, default "matter"
+        Initial conditions at ``a_initial``. ``"matter"`` starts from the
+        matter-era growing mode, :math:`D = a`. ``"meszaros"`` starts from the
+        radiation+matter growing mode, so the solve can start in the radiation
+        era; see Notes for the redshifts at which the result is accurate.
+        Static.
     rtol, atol : float, optional
         Relative and absolute tolerances for the state
         (D/a, a^(1/2) (H/H_0) dD/d ln a). Defaults are max(1e-8, 10 eps) and
@@ -137,12 +152,11 @@ def linear_growth(
         g' &= \frac{u}{a^{3/2} E(a)} - g, \\
         u' &= \tfrac32\bigl(a^{3/2} E(a)\Omega_m(a)g - u\bigr),
 
-    with matter-era initial conditions :math:`D(a_i) = a_i` and
-    :math:`D'(a_i) = a_i`,
+    with initial conditions
 
     .. math::
 
-        g(a_i) = 1, \qquad u(a_i) = a_i^{3/2} E(a_i),
+        g(a_i) = 1, \qquad u(a_i) = a_i^{3/2} E(a_i) f(a_i),
 
     from which the growth factor and logarithmic growth rate are recovered as
 
@@ -151,16 +165,47 @@ def linear_growth(
         D(a) = a\,g(a), \qquad
         f(a) = \frac{D'}{D} = \frac{u(a)}{a^{3/2} E(a)\,g(a)}.
 
+    With ``initial="matter"``, :math:`f(a_i) = 1` and :math:`D(a_i) = a_i`,
+    as appropriate in matter domination with negligible radiation, curvature
+    and dark energy.
+
+    With ``initial="meszaros"``, the growing mode in a universe containing
+    only matter and radiation is [Meszaros74]_
+
+    .. math::
+
+        D \propto 1 + \tfrac{3}{2} y, \qquad
+        y = \frac{\Omega_m(a)}{\Omega_r(a)}, \qquad
+        f = \frac{3y}{2 + 3y} = \frac{3\Omega_m(a)}{2 + \Omega_m(a)},
+
+    where the last equality uses :math:`\Omega_m + \Omega_r = 1`. The initial
+    amplitude is arbitrary and fixed by :math:`D(a_i) = a_i`.
+
+    The equation treats all of :math:`\Omega_m` as pressureless and subhorizon.
+    Near and before recombination, baryons are coupled to photons, and large
+    scales are close to or outside the horizon. For a Planck-like flat LCDM
+    cosmology with ``initial="meszaros"``, :math:`[D(z) / D(5)]^2` differs from
+    the CAMB power ratio by:
+
+    - ``z <= 100``: below 0.05% for k in [0.1, 1] 1/Mpc, below 0.8% at
+      k = 0.01 1/Mpc;
+    - ``z = 200``: 0.2% and 3%;
+    - ``z = 1000``: 5-7% and 84%.
+
+    Treat z up to about 200 as accurate and up to about 1000 as indicative; use
+    a Boltzmann code where more is needed there.
+
     This supports curvature and smooth dark energy through the supplied
     background; it does not model scale-dependent growth from massive
     neutrinos or modified gravity.
 
     Radiation in the supplied H(a) is included, but the matter-era initial
     conditions are inappropriate during radiation domination. Choose
-    a_initial within matter domination and check sensitivity to that choice;
-    solver tolerances do not control the initial-condition approximation. For
-    a default flat LCDM background with radiation, using the default
-    a_initial shifts D and f by roughly 1e-4 to 1e-3.
+    a_initial in the regime the initial conditions assume and check
+    sensitivity to that choice; solver tolerances do not control the
+    initial-condition approximation. For a default flat LCDM background with
+    radiation, using the default matter-era a_initial shifts D and f by
+    roughly 1e-4 to 1e-3.
 
     A single Tsit5 solve runs from ln(a_initial) to today. Dense output handles
     unsorted, repeated and multidimensional redshifts without extra solves.
@@ -168,17 +213,33 @@ def linear_growth(
     No inputs are validated. Redshifts outside [0, 1/a_initial - 1] return NaN.
     Solver failures, such as exceeding ``max_steps``, raise an error; under
     :func:`jax.jit` this surfaces as a runtime error from an Equinox callback.
+
+    Raises
+    ------
+    ValueError
+        If ``initial`` is not ``"matter"`` or ``"meszaros"``.
+
+    References
+    ----------
+    .. [Meszaros74] P. Mészáros (1974), "The behaviour of point masses in an
+       expanding cosmological substratum", A&A 37, 225–228.
     """
+    if initial not in ("matter", "meszaros"):
+        raise ValueError(f"unknown initial conditions {initial!r}")
     z = jnp.asarray(z, dtype=float)
     eps = float(jnp.finfo(z.dtype).eps)
     rtol = max(1e-8, 10 * eps) if rtol is None else rtol
     atol = max(1e-10, 10 * eps) if atol is None else atol
     a_initial = jnp.asarray(a_initial, dtype=z.dtype)
+    z_initial = 1 / a_initial - 1
     u0 = (
         a_initial**1.5
-        * background.hubble_parameter(1 / a_initial - 1)
+        * background.hubble_parameter(z_initial)
         / background.hubble_constant
     )
+    if initial == "meszaros":
+        omega_m = background.matter_density_parameter(z_initial)
+        u0 = u0 * 3 * omega_m / (2 + omega_m)
     solution = diffrax.diffeqsolve(
         diffrax.ODETerm(_growth_rhs),
         diffrax.Tsit5(),

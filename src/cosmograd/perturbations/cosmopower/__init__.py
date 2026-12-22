@@ -23,7 +23,7 @@ from jaxtyping import Float, Real
 from ...background import Background
 from ...constants import C_KM_S
 from .._extrapolation import KRangeExtrapolation
-from ..growth import linear_growth, matter_domination_scale_factor
+from ..growth import linear_growth
 from ._emulator import forward, load_cosmopower, load_emulator, load_state
 
 __all__ = ["CosmoPower", "CosmoPowerParameters", "load_cosmopower"]
@@ -32,6 +32,8 @@ K_PIVOT: float = 0.05
 """Pivot wavenumber of the primordial spectrum in 1/Mpc (CLASS default)."""
 
 _Z_MAX = 5.0
+# Deep in the radiation era, yet large enough for an accurate float32 solve.
+_A_INITIAL = 1e-5
 
 
 class CosmoPowerParameters(NamedTuple):
@@ -124,17 +126,30 @@ class CosmoPower[B: Background](KRangeExtrapolation):
       By default the spectrum is held at its value at the nearest end.
 
     Above ``z = 5``, linear power uses the spectrum at ``z = 5`` scaled by
-    :math:`[D_{\\mathrm{ODE}}(z) / D_{\\mathrm{ODE}}(5)]^2`. The ODE uses the
-    supplied background and starts at the scale factor selected by
-    :func:`~cosmograd.perturbations.growth.matter_domination_scale_factor`.
-    Redshifts before that epoch return NaN. The power and growth factor are
-    continuous at the boundary, where the growth rate takes the emulator
-    value and may jump.
+    :math:`[D(z) / D(5)]^2`, where ``D`` is
+    :func:`~cosmograd.perturbations.growth.linear_growth` on the supplied
+    background with ``initial="meszaros"`` and ``a_initial = 1e-5``. The power
+    and growth factor are continuous at ``z = 5``, where the growth rate takes
+    the emulator value and may jump. Redshifts above ``1e5 - 1`` return NaN.
+
+    That is a numerical limit; the physical one is much lower, since a
+    scale-independent rescaling ignores baryon-photon coupling and horizon-scale
+    effects. Use the continuation up to ``z`` of about 200, and treat values up
+    to ``z`` of about 1000 as indicative only. For a Planck-like flat LCDM
+    cosmology, :math:`P(k, z) / P(k, 5)` differs from CAMB by:
+
+    - ``z <= 100``: below 0.05% for ``k`` in [0.1, 1] 1/Mpc, below 0.8% at
+      ``k = 0.01`` 1/Mpc;
+    - ``z = 200``: 0.2% and 3%;
+    - ``z = 1000``: 5-7% and 84%.
+
+    The error grows toward larger scales. These figures exclude the emulator's
+    own error at ``z = 5``.
 
     With ``nonlinear=True``, :meth:`matter_power_spectrum` evaluates both
     emulators at the requested redshift. Its predictions above ``z = 5``
     are outside their training range. The explicit linear power and growth
-    methods still use the ODE continuation.
+    methods still use the growth continuation.
 
     With ``extrapolate=True`` the linear spectrum, and the growth functions
     read off it, are continued smoothly instead. Below ``k_min`` the transfer
@@ -146,7 +161,7 @@ class CosmoPower[B: Background](KRangeExtrapolation):
     The emulators were trained on CLASS with massless neutrinos, matching the
     radiation content of :class:`~cosmograd.FlatLCDM` at its defaults. Custom
     radiation settings are retained for background calculations but do not
-    affect the emulated spectra. They do affect the ODE continuation.
+    affect the emulated spectra. They do affect the growth continuation.
 
     References
     ----------
@@ -260,18 +275,16 @@ class CosmoPower[B: Background](KRangeExtrapolation):
 
     def _log_growth_correction(self, z: Array, above: Array) -> Array:
         """Return the log-power correction for redshifts above the training range."""
-        a_initial = matter_domination_scale_factor(self.background)
-        # Use the solver's log-scale-factor coordinates at the initial endpoint.
-        supported = -jnp.log1p(z) >= jnp.log(a_initial)
-        z_solve = jnp.where(above & supported, z, _Z_MAX)
+        z_solve = jnp.where(above, z, _Z_MAX)
         d, _ = linear_growth(
             self.background,
             jnp.append(z_solve.ravel(), _Z_MAX),
             normalize=False,
-            a_initial=a_initial,
+            a_initial=_A_INITIAL,
+            initial="meszaros",
         )
         correction = 2 * (jnp.log(d[:-1].reshape(z.shape)) - jnp.log(d[-1]))
-        return jnp.where(above, jnp.where(supported, correction, jnp.nan), 0.0)
+        return jnp.where(above, correction, 0.0)
 
     def _log_power(self, k: ArrayLike, z: ArrayLike, nonlinear: bool) -> Array:
         """:math:`\\ln P(k, z)`: linear spectrum, extrapolated if enabled, plus boost."""
@@ -327,7 +340,8 @@ class CosmoPower[B: Background](KRangeExtrapolation):
             Wavenumber in 1/Mpc, positive.
         z : ArrayLike
             Non-negative redshift. Broadcast elementwise against ``k``.
-            Above ``z = 5``, use the ODE continuation described on the class.
+            Above ``z = 5``, use the growth continuation described on the
+            class.
 
         Returns
         -------
@@ -352,7 +366,7 @@ class CosmoPower[B: Background](KRangeExtrapolation):
         Parameters
         ----------
         z : ArrayLike
-            Non-negative redshift, with ODE continuation above ``z = 5``.
+            Non-negative redshift, with growth continuation above ``z = 5``.
         k : ArrayLike, optional
             Wavenumber in 1/Mpc. ``None`` uses ``k_growth``.
 
@@ -378,7 +392,7 @@ class CosmoPower[B: Background](KRangeExtrapolation):
         Parameters
         ----------
         z : ArrayLike
-            Non-negative redshift, with ODE continuation above ``z = 5``.
+            Non-negative redshift, with growth continuation above ``z = 5``.
         k : ArrayLike, optional
             Wavenumber in 1/Mpc. ``None`` uses ``k_growth``.
 

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- CosmoPower linear power and growth above redshift 5 are now defined up to
+  redshift 1e5 instead of returning NaN above the matter-domination redshift.
+  The growth ratio now starts from radiation+matter initial conditions. See the
+  `CosmoPower` docstring for the redshifts at which it is accurate.
+- `linear_growth` accepts `initial="meszaros"` to start from the
+  radiation+matter growing mode, so the solve can start in the radiation era.
+
 ## [0.3.3] - 2026-12-10
 
 - CosmoPower evaluates its networks from one cached set of JAX arrays, so a

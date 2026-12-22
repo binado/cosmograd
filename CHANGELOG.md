@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `EisensteinHu` supports first derivatives at flatness with the early
+  transfer shape held fixed. Growth now starts from the Mészáros mode at
+  `a_initial=1e-5` by default. This also changes flat-model amplitudes.
+  If you previously chose a late matter-era start, use the new default
+  or choose an early epoch dominated by radiation and matter.
+
 - CosmoPower linear power and growth above redshift 5 are now defined up to
   redshift 1e5 instead of returning NaN above the matter-domination redshift.
   The growth ratio now starts from radiation+matter initial conditions. See the

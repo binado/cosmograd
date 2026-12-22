@@ -52,8 +52,8 @@ See the API docstrings for parameter conventions, units and valid ranges.
 
 Perturbation backends assume a flat universe. Set the cosmological parameters
 explicitly when computing spectra; otherwise their defaults are used. The growth
-solver's initial conditions require matter domination; see its docstring for
-radiation and redshift constraints. Emulator weights may download on first use.
+solver's default initial conditions require matter domination; see its docstring
+for `initial="meszaros"` and for radiation and redshift limits. Emulator weights may download on first use.
 
 ## References
 

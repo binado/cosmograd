@@ -6,12 +6,15 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jax import Array
 
-from cosmograd import EisensteinHu, FlatLCDM
+from cosmograd import FlatLCDM
 from cosmograd.constants import C_KM_S
 from cosmograd.perturbations._extrapolation import extrapolate_log_pk
 from cosmograd.perturbations.cosmopower import CosmoPower
 from cosmograd.perturbations.cosmopower._emulator import load_state
+
+from ..background.reference import camb_results
 
 pytest.importorskip("cosmopower_jax")
 
@@ -121,21 +124,60 @@ def test_growth_matches_cosmopower_jax(cosmo: CosmoPower, z: float) -> None:
     np.testing.assert_allclose(cosmo.growth_rate(z), -0.5 * (1 + z) * slope, rtol=1e-10)
 
 
-@pytest.mark.parametrize("z", [5.0, 8.0, 12.0, 100.0])
-@pytest.mark.parametrize("extrapolate", [False, True])
-def test_high_redshift_matches_eisenstein_hu_ratio(
-    cosmo: CosmoPower, z: float, extrapolate: bool
-) -> None:
-    cosmo = replace(cosmo, extrapolate=extrapolate)
-    k = jnp.geomspace(1e-3, 1.0, 5)
-    eh = EisensteinHu(cosmo.background)
+@pytest.mark.slow
+@pytest.mark.parametrize("z", [12.0, 50.0, 100.0])
+def test_high_redshift_power_ratio_matches_camb(cosmo: CosmoPower, z: float) -> None:
+    pytest.importorskip("camb")
+    cosmo = replace(cosmo, extrapolate=False)
+    results = camb_results(cosmo.background, power=True, kmax=2.0, zs=(5.0, z))
+    power = results.get_matter_power_interpolator(
+        nonlinear=False, hubble_units=False, k_hunit=False
+    )
+    k = np.array([0.1, 1.0])
+    expected = power.P(z, k) / power.P(5.0, k)
     actual = cosmo.linear_matter_power_spectrum(
         k, z
     ) / cosmo.linear_matter_power_spectrum(k, 5.0)
-    expected = eh.linear_matter_power_spectrum(k, z) / eh.linear_matter_power_spectrum(
-        k, 5.0
-    )
-    np.testing.assert_allclose(actual, expected)
+    np.testing.assert_allclose(actual, expected, rtol=5e-3)
+
+
+@pytest.mark.parametrize(
+    "method", ["linear_matter_power_spectrum", "growth_function", "growth_rate"]
+)
+def test_redshift_array_spanning_the_boundary(cosmo: CosmoPower, method: str) -> None:
+    z = jnp.array([0.0, 3.0, 5.0, 8.0, 12.0, 100.0])
+
+    def evaluate(z_: Array) -> Array:
+        if method == "linear_matter_power_spectrum":
+            return cosmo.linear_matter_power_spectrum(0.1, z_)
+        return getattr(cosmo, method)(z_)
+
+    expected = jnp.stack([evaluate(z_) for z_ in z])
+    np.testing.assert_allclose(jax.jit(evaluate)(z), expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("method", ["linear_matter_power_spectrum", "growth_function"])
+def test_high_redshift_continuation_is_continuous(
+    cosmo: CosmoPower, method: str
+) -> None:
+    def evaluate(z: float) -> Array:
+        if method == "linear_matter_power_spectrum":
+            return cosmo.linear_matter_power_spectrum(0.1, z)
+        return cosmo.growth_function(z)
+
+    np.testing.assert_allclose(evaluate(5.0 + 1e-7), evaluate(5.0), rtol=1e-6)
+
+
+def test_high_redshift_parameter_gradient(cosmo: CosmoPower) -> None:
+    def log_ratio(omega_m: Array) -> Array:
+        c = replace(cosmo, background=replace(cosmo.background, omega_m=omega_m))
+        power = c.linear_matter_power_spectrum(0.1, jnp.array([5.0, 100.0]))
+        return jnp.log(power[1] / power[0])
+
+    omega_m = jnp.asarray(cosmo.background.omega_m)
+    step = 1e-4
+    expected = (log_ratio(omega_m + step) - log_ratio(omega_m - step)) / (2 * step)
+    np.testing.assert_allclose(jax.grad(log_ratio)(omega_m), expected, rtol=1e-4)
 
 
 @pytest.mark.parametrize("z", [8.0, 12.0, 100.0])

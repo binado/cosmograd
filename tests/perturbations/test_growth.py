@@ -1,5 +1,6 @@
 """Independent growth solutions and JAX transformations for the ODE solver."""
 
+import inspect
 import os
 import subprocess
 import sys
@@ -129,13 +130,31 @@ def test_meszaros_matches_matter_initialization_without_radiation() -> None:
     np.testing.assert_allclose(meszaros_f, matter_f, rtol=1e-7)
 
 
-def test_meszaros_extends_growth_through_the_radiation_era() -> None:
-    bg = FlatLCDM(H0=67.36, omega_m=0.3153, omega_b=0.0493, n_s=0.9649, ln10as=3.044)
-    z = jnp.array([10000.0, 5000.0, 2000.0, 1000.0, 500.0, 100.0, 20.0, 0.0])
-    d, f = linear_growth(bg, z, a_initial=1e-5, initial="meszaros")
-    assert jnp.all(jnp.isfinite(d)) & jnp.all(d > 0)
-    assert jnp.all(jnp.diff(d) > 0)
-    assert jnp.all(jnp.isfinite(f)) & jnp.all((f > 0) & (f < 1))
+@pytest.mark.parametrize("z", [0.0, 100.0, 3000.0, 10000.0])
+def test_meszaros_matches_matter_radiation_solution(z: float) -> None:
+    """Without curvature or dark energy, D is proportional to 1 + 3y/2 exactly."""
+    omega_r = FlatLCDM(H0=67.36, omega_m=0.3).omega_r
+    bg = FlatLCDM(H0=67.36, omega_m=float(1 - omega_r))
+
+    def y(a: float) -> Array:
+        return bg.omega_m * a / bg.omega_r
+
+    a_initial = 1e-5
+    d, f = linear_growth(
+        bg, z, a_initial=a_initial, initial="meszaros", normalize=False
+    )
+    y_z = y(1 / (1 + z))
+    np.testing.assert_allclose(
+        d, a_initial * (1 + 1.5 * y_z) / (1 + 1.5 * y(a_initial)), rtol=1e-6
+    )
+    np.testing.assert_allclose(f, 3 * y_z / (2 + 3 * y_z), rtol=1e-6)
+
+
+def test_unknown_initial_conditions_raise() -> None:
+    # The runtime type checker rejects the literal before the function can.
+    unchecked = inspect.unwrap(linear_growth)
+    with pytest.raises(ValueError, match="unknown initial conditions"):
+        unchecked(FlatLCDM(H0=70.0, omega_m=0.3), 1.0, initial="mezaros")
 
 
 @pytest.mark.parametrize("z", [20.0, 500.0, 5000.0])

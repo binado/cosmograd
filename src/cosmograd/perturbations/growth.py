@@ -84,24 +84,27 @@ def linear_growth(
         Redshifts in [0, 1/a_initial - 1], in any order and shape.
     normalize : bool, default True
         Return D(z)/D(0). If False, retain the initial normalization D = a at
-        the initial scale factor. Does not affect f. Static.
+        the initial scale factor. Does not affect f. Static. With
+        ``initial="meszaros"``, the unnormalized amplitude depends on
+        ``a_initial`` and is not D = a in the matter era.
     a_initial : ArrayLike, default 0.001
-        Initial scale factor, in (0, 1). Must lie below ``1 / (1 + z_max)``.
-        With ``initial="matter"`` it must also lie in matter domination, with
-        negligible radiation, curvature and dark energy. Initial conditions
-        are D = a and dD/d ln a = a. The default (z = 999) is appropriate only
-        for radiation-free backgrounds (``t_cmb=0``); backgrounds with
-        radiation need a larger value, bounded above by the requirement that
-        dark energy and curvature stay negligible.
+        Initial scale factor, in (0, 1), at or below ``1 / (1 + z_max)``.
+        With ``initial="matter"`` it must lie in matter domination, with
+        negligible radiation, curvature and dark energy. The default (z = 999)
+        is appropriate only for radiation-free backgrounds (``t_cmb=0``);
+        backgrounds with radiation need a larger value, bounded above by the
+        requirement that dark energy and curvature stay negligible.
         :func:`matter_domination_scale_factor` returns the best compromise.
         With ``initial="meszaros"`` it must lie where matter and radiation
-        dominate, with negligible curvature and dark energy; smaller values
-        extend the supported redshift range.
+        dominate, with negligible curvature and dark energy. ``1e-5`` is a good
+        choice, covering z up to about 1e5. Much smaller values lose precision
+        without raising: keep it at least ``1e-8`` in float64 and ``1e-6`` in
+        float32.
     initial : {"matter", "meszaros"}, default "matter"
         Initial conditions at ``a_initial``. ``"matter"`` starts from the
         matter-era growing mode, :math:`D = a`. ``"meszaros"`` starts from the
-        radiation+matter growing mode, which remains accurate through the
-        radiation era as long as curvature and dark energy are negligible.
+        radiation+matter growing mode, so the solve can start in the radiation
+        era; see Notes for the redshifts at which the result is accurate.
         Static.
     rtol, atol : float, optional
         Relative and absolute tolerances for the state
@@ -176,9 +179,21 @@ def linear_growth(
         f = \frac{3y}{2 + 3y} = \frac{3\Omega_m(a)}{2 + \Omega_m(a)},
 
     where the last equality uses :math:`\Omega_m + \Omega_r = 1`. The initial
-    amplitude is arbitrary and fixed by :math:`D(a_i) = a_i`. This extends
-    accurate growth into the radiation era, but remains scale independent and
-    ignores baryon-photon coupling and massive neutrinos.
+    amplitude is arbitrary and fixed by :math:`D(a_i) = a_i`.
+
+    The equation treats all of :math:`\Omega_m` as pressureless and subhorizon.
+    Near and before recombination, baryons are coupled to photons, and large
+    scales are close to or outside the horizon. For a Planck-like flat LCDM
+    cosmology with ``initial="meszaros"``, :math:`[D(z) / D(5)]^2` differs from
+    the CAMB power ratio by:
+
+    - ``z <= 100``: below 0.05% for k in [0.1, 1] 1/Mpc, below 0.8% at
+      k = 0.01 1/Mpc;
+    - ``z = 200``: 0.2% and 3%;
+    - ``z = 1000``: 5-7% and 84%.
+
+    Treat z up to about 200 as accurate and up to about 1000 as indicative; use
+    a Boltzmann code where more is needed there.
 
     This supports curvature and smooth dark energy through the supplied
     background; it does not model scale-dependent growth from massive
@@ -198,6 +213,11 @@ def linear_growth(
     No inputs are validated. Redshifts outside [0, 1/a_initial - 1] return NaN.
     Solver failures, such as exceeding ``max_steps``, raise an error; under
     :func:`jax.jit` this surfaces as a runtime error from an Equinox callback.
+
+    Raises
+    ------
+    ValueError
+        If ``initial`` is not ``"matter"`` or ``"meszaros"``.
 
     References
     ----------

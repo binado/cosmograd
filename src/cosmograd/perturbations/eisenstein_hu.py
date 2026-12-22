@@ -31,7 +31,7 @@ from jaxtyping import Float, Real
 
 from ..background import Background
 from ..constants import C_KM_S
-from .growth import _growth_correction, linear_growth, matter_domination_scale_factor
+from .growth import linear_growth
 
 __all__ = ["EisensteinHu", "EisensteinHuParameters"]
 
@@ -162,21 +162,22 @@ class EisensteinHu[B: Background]:
         which the native cosmologies have. Static; define it at module level
         so that :func:`jax.jit` does not recompile for every instance.
     a_initial : float, optional
-        Scale factor at which the growth ODE starts, in (0, 1). The default
-        is :func:`~cosmograd.perturbations.growth.matter_domination_scale_factor`
-        of the background. Static.
+        Fixed start of the growth integration. None selects 1e-5.
+        Choose an epoch dominated by radiation and pressureless matter.
+        Static.
     nonlinear : bool, default False
         Nonlinear power is unsupported; True raises NotImplementedError. Static.
 
     Notes
     -----
-    EH98 already captures the radiation era in its transfer function and
-    expects the growth :math:`D_\\mathrm{md}` of a matter-dominated start,
-    equal to the scale factor until dark energy or curvature matter. Growth is
-    therefore D = a in flat models before ``a_initial`` and the solution of the linear growth
-    ODE on the supplied background after it. The radiation and dark energy
-    still present at ``a_initial`` shift the amplitude of the power spectrum
-    by under a percent for the default start.
+    EH98 supplies the scale-dependent transfer shape. To match its
+    matter-era amplitude, normalize the regular Mészáros mode to
+    D = a + 2 a_eq / 3 before the integration starts. The coefficient
+    of a is then unity in matter domination. The initial matter fraction
+    determines a_eq assuming all other energy at the start is radiation.
+    The subsequent integration includes the full supplied expansion history.
+    This smooth-radiation approximation is intended for late-time subhorizon
+    modes. Starting early does not extend the fit to pre-drag redshifts.
     Massive neutrinos and nonlinear power are unsupported.
     """
 
@@ -198,28 +199,23 @@ class EisensteinHu[B: Background]:
     ) -> tuple[Float[Array, "*shape"], Float[Array, "*shape"]]:
         """Return matter-era growth and its rate."""
         z = jnp.asarray(z, dtype=float)
-        a_initial = (
-            matter_domination_scale_factor(self.background)
-            if self.a_initial is None
-            else self.a_initial
-        )
-        # The margin keeps rounding from sending a redshift at the start of
-        # the integration outside its range, where the solution is NaN.
-        solved = (1 + z) * a_initial < 1 - 1e-6
+        a_initial = 1e-5 if self.a_initial is None else self.a_initial
+        omega_m = self.background.matter_density_parameter(1 / a_initial - 1)
+        offset = (2 / 3) * a_initial * (1 / omega_m - 1)
+        a = 1 / (1 + z)
+        solved = a > a_initial * (1 + 1e-6)
         d, f = linear_growth(
             self.background,
             jnp.append(jnp.where(solved, z, 0.0).ravel(), 0.0),
             normalize=False,
             a_initial=a_initial,
-            initial="curvature",
+            initial="meszaros",
         )
+        # The solver sets D_i = a_i. Restore the unit matter-era slope.
+        d = d * (1 + offset / a_initial)
         today = d[-1]
-        a = 1 / (1 + z)
-        correction = _growth_correction(self.background, a)
-        d = jnp.where(solved, d[:-1].reshape(z.shape), a * (1 + correction))
-        f = jnp.where(
-            solved, f[:-1].reshape(z.shape), (1 + 2 * correction) / (1 + correction)
-        )
+        d = jnp.where(solved, d[:-1].reshape(z.shape), a + offset)
+        f = jnp.where(solved, f[:-1].reshape(z.shape), a / (a + offset))
         return (d / today if normalize else d), f
 
     def growth_function(

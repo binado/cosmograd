@@ -68,7 +68,7 @@ def linear_growth(
     *,
     normalize: bool = True,
     a_initial: Real[ArrayLike, ""] = 1e-3,
-    initial: Literal["matter", "curvature", "meszaros"] = "matter",
+    initial: Literal["matter", "meszaros"] = "matter",
     rtol: float | None = None,
     atol: float | None = None,
     max_steps: int = 512,
@@ -83,7 +83,7 @@ def linear_growth(
     z : ArrayLike
         Redshifts in [0, 1/a_initial - 1], in any order and shape.
     normalize : bool, default True
-        Return D(z)/D(0). If False, retain the chosen initial normalization at
+        Return D(z)/D(0). If False, retain the initial normalization D = a at
         the initial scale factor. Does not affect f. Static. With
         ``initial="meszaros"``, the unnormalized amplitude depends on
         ``a_initial`` and is not D = a in the matter era.
@@ -100,8 +100,7 @@ def linear_growth(
         choice, covering z up to about 1e5. Much smaller values lose precision
         without raising: keep it at least ``1e-8`` in float64 and ``1e-6`` in
         float32.
-    initial : {"matter", "curvature", "meszaros"}, default "matter"
-        Curvature includes the first-order correction to matter-era D and f.
+    initial : {"matter", "meszaros"}, default "matter"
         Initial conditions at ``a_initial``. ``"matter"`` starts from the
         matter-era growing mode, :math:`D = a`. ``"meszaros"`` starts from the
         radiation+matter growing mode, so the solve can start in the radiation
@@ -157,7 +156,7 @@ def linear_growth(
 
     .. math::
 
-        g(a_i) = D(a_i)/a_i, \qquad u(a_i) = a_i^{3/2} E(a_i) g(a_i) f(a_i),
+        g(a_i) = 1, \qquad u(a_i) = a_i^{3/2} E(a_i) f(a_i),
 
     from which the growth factor and logarithmic growth rate are recovered as
 
@@ -169,12 +168,6 @@ def linear_growth(
     With ``initial="matter"``, :math:`f(a_i) = 1` and :math:`D(a_i) = a_i`,
     as appropriate in matter domination with negligible radiation, curvature
     and dark energy.
-
-    With ``initial="curvature"``, use the growing solution for matter and
-    curvature to first order in :math:`x=\Omega_k a_i/\Omega_m`.
-    Substitution in the growth equation gives :math:`g_i=1-4x/7`
-    and :math:`g_i f_i=1-8x/7`. Radiation and dark energy must be
-    negligible at the start.
 
     With ``initial="meszaros"``, the growing mode in a universe containing
     only matter and radiation is [Meszaros74]_
@@ -224,14 +217,14 @@ def linear_growth(
     Raises
     ------
     ValueError
-        If the initial condition name is unknown.
+        If ``initial`` is not ``"matter"`` or ``"meszaros"``.
 
     References
     ----------
     .. [Meszaros74] P. Mészáros (1974), "The behaviour of point masses in an
        expanding cosmological substratum", A&A 37, 225–228.
     """
-    if initial not in ("matter", "curvature", "meszaros"):
+    if initial not in ("matter", "meszaros"):
         raise ValueError(f"unknown initial conditions {initial!r}")
     z = jnp.asarray(z, dtype=float)
     eps = float(jnp.finfo(z.dtype).eps)
@@ -244,11 +237,6 @@ def linear_growth(
         * background.hubble_parameter(z_initial)
         / background.hubble_constant
     )
-    g0 = jnp.ones_like(u0)
-    if initial == "curvature":
-        correction = _growth_correction(background, a_initial)
-        g0 = g0 + correction
-        u0 = u0 * (1 + 2 * correction)
     if initial == "meszaros":
         omega_m = background.matter_density_parameter(z_initial)
         u0 = u0 * 3 * omega_m / (2 + omega_m)
@@ -258,7 +246,7 @@ def linear_growth(
         t0=jnp.log(a_initial),
         t1=0.0,
         dt0=0.01,
-        y0=jnp.stack((g0, u0)),
+        y0=jnp.stack((jnp.ones_like(u0), u0)),
         args=background,
         stepsize_controller=diffrax.PIDController(rtol=rtol, atol=atol),
         saveat=diffrax.SaveAt(dense=True),
@@ -276,15 +264,3 @@ def linear_growth(
         (1 + z) ** -1.5 * background.hubble_parameter(z) / background.hubble_constant
     )
     return d, u / (a32_e * g)
-
-
-def _growth_correction(
-    background: Background, a: Float[Array, "..."]
-) -> Float[Array, "..."]:
-    """First variation of D/a for the growing matter-plus-curvature solution."""
-    return (
-        4
-        * background.spatial_curvature
-        * a
-        / (7 * background.matter_density_parameter(0.0) * background.hubble_constant**2)
-    )

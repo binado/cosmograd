@@ -126,6 +126,21 @@ class GenericBackground[P](Background):
         """
         return functional.comoving_distance(self.hubble, self.params, z)
 
+    @property
+    def spatial_curvature(self) -> Float[Array, ""]:
+        """Spatial curvature K = -Omega_k H0^2 in Mpc^-2."""
+        if self.omega_k is None:
+            return jnp.asarray(0.0)
+        return -jnp.asarray(self.omega_k(self.params)) * self.hubble_constant**2
+
+    def transverse_comoving_distance_from_chi(
+        self, chi: Real[ArrayLike, "*shape"]
+    ) -> Float[Array, "*shape"]:
+        """Transverse comoving distance in Mpc given radial distance in Mpc."""
+        if self.omega_k is None:
+            return jnp.asarray(chi, dtype=float)
+        return functional._transverse_from_chi(chi, self.spatial_curvature)
+
     def transverse_comoving_distance(
         self,
         z: Real[ArrayLike, "*shape"],
@@ -143,11 +158,7 @@ class GenericBackground[P](Background):
             :math:`D_M(z)` in Mpc, with the shape of ``z``; equal to
             :math:`\\chi(z)` when ``omega_k`` is ``None``.
         """
-        if self.omega_k is None:
-            return self.comoving_distance(z)
-        return functional.transverse_comoving_distance(
-            self.hubble, self.params, z, self.omega_k(self.params)
-        )
+        return self.transverse_comoving_distance_from_chi(self.comoving_distance(z))
 
     def redshift_at_comoving_distance(
         self,

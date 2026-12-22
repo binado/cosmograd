@@ -155,6 +155,17 @@ class CPLBackground(Background):
         """
         return functional.comoving_distance(type(self).hubble_parameter, self, z)
 
+    @property
+    def spatial_curvature(self) -> Float[Array, ""]:
+        """Spatial curvature K = -Omega_k H0^2 in Mpc^-2."""
+        return -jnp.asarray(self.omega_k) * self.hubble_constant**2
+
+    def transverse_comoving_distance_from_chi(
+        self, chi: Real[ArrayLike, "*shape"]
+    ) -> Float[Array, "*shape"]:
+        """Transverse comoving distance in Mpc given radial distance in Mpc."""
+        return functional._transverse_from_chi(chi, self.spatial_curvature)
+
     def transverse_comoving_distance(
         self,
         z: Real[ArrayLike, "*shape"],
@@ -176,9 +187,7 @@ class CPLBackground(Background):
         Array
             :math:`D_M(z)` in Mpc, with the shape of ``z``.
         """
-        return functional.transverse_comoving_distance(
-            type(self).hubble_parameter, self, z, self.omega_k
-        )
+        return self.transverse_comoving_distance_from_chi(self.comoving_distance(z))
 
     def redshift_at_comoving_distance(
         self,
@@ -214,23 +223,11 @@ class _Flat(CPLBackground):
         """Curvature density parameter, identically zero."""
         return 0.0
 
-    def transverse_comoving_distance(
-        self,
-        z: Real[ArrayLike, "*shape"],
+    def transverse_comoving_distance_from_chi(
+        self, chi: Real[ArrayLike, "*shape"]
     ) -> Float[Array, "*shape"]:
-        """Transverse comoving distance, :math:`D_M = \\chi` when flat.
-
-        Parameters
-        ----------
-        z : ArrayLike
-            Redshift, non-negative.
-
-        Returns
-        -------
-        Array
-            :math:`D_M(z)` in Mpc, with the shape of ``z``.
-        """
-        return self.comoving_distance(z)
+        """Transverse comoving distance in Mpc given radial distance in Mpc."""
+        return jnp.asarray(chi, dtype=float)
 
 
 class _Lambda(CPLBackground):

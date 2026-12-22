@@ -18,6 +18,7 @@ BACKGROUND_METHODS = (
     "comoving_distance",
     "redshift_at_comoving_distance",
     "transverse_comoving_distance",
+    "transverse_comoving_distance_from_chi",
     "luminosity_distance",
     "angular_diameter_distance",
     "differential_comoving_volume",
@@ -50,7 +51,9 @@ def test_background_input_shapes(method: str, value: ArrayLike) -> None:
     assert jnp.issubdtype(result.dtype, jnp.floating)
 
 
-@pytest.mark.parametrize("name", ["hubble_constant", "omega_r", "omega_de"])
+@pytest.mark.parametrize(
+    "name", ["spatial_curvature", "hubble_constant", "omega_r", "omega_de"]
+)
 def test_scalar_properties(name: str) -> None:
     result = getattr(FlatLCDM(H0=67.0, omega_m=0.31), name)
     assert isinstance(result, Array)

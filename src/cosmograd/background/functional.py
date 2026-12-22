@@ -138,7 +138,15 @@ def transverse_comoving_distance[P](
     """
     chi = comoving_distance(hubble_parameter, params, z)
     h0 = hubble_parameter(params, jnp.zeros((), chi.dtype))
-    return chi * _sinhc_sqrt(jnp.asarray(omega_k) * (h0 * chi) ** 2)
+    return _transverse_from_chi(chi, -jnp.asarray(omega_k) * h0**2)
+
+
+def _transverse_from_chi(
+    chi: Real[ArrayLike, "*shape"], curvature: Real[ArrayLike, ""]
+) -> Float[Array, "*shape"]:
+    """Apply the constant-curvature distance relation to radial distances."""
+    chi = jnp.asarray(chi, dtype=float)
+    return chi * _sinhc_sqrt(-jnp.asarray(curvature) * chi**2)
 
 
 def redshift_at_comoving_distance[P](

@@ -13,6 +13,7 @@
   when its reference is not installed. cloelib downloads its CosmoPower emulators
   from GitHub on first use.
 - `just build`: build source and wheel distributions with `uv build`.
+- `just docs build`: build the Sphinx HTML documentation with warnings as errors.
 - `just check`: run lint, formatting validation, type checks, tests, build, and lockfile validation before submitting changes.
 
 Recipes are defined in `justfile`; use their underlying `uv` commands if Just

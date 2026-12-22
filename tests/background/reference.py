@@ -42,6 +42,10 @@ class _ClosedForm:
     def hubble_constant(self) -> Float[Array, ""]:
         return jnp.asarray(self.H0) / C_KM_S
 
+    @property
+    def spatial_curvature(self) -> Float[Array, ""]:
+        return jnp.asarray(0.0)
+
     def luminosity_distance(self, z: Real[ArrayLike, "*s"]) -> Float[Array, "*s"]:
         return (1 + jnp.asarray(z)) * self.transverse_comoving_distance(z)
 
@@ -91,6 +95,10 @@ class EinsteinDeSitter(_ClosedForm):
 @dataclass(frozen=True)
 class Milne(_ClosedForm):
     r"""Empty and open: :math:`H = H_0 (1 + z)`, :math:`\Omega_k = 1`."""
+
+    @property
+    def spatial_curvature(self) -> Float[Array, ""]:
+        return -(self.hubble_constant**2)
 
     def hubble_parameter(self, z: Real[ArrayLike, "*s"]) -> Float[Array, "*s"]:
         return self.hubble_constant * (1 + jnp.asarray(z, dtype=float))
@@ -245,6 +253,10 @@ class CAMBBackground:
     @property
     def hubble_constant(self) -> Any:
         return self.results.h_of_z(0.0)
+
+    @property
+    def spatial_curvature(self) -> Float[Array, ""]:
+        return jnp.asarray(-self.results.Params.omk * self.hubble_constant**2)
 
     @property
     def omega_r(self) -> Any:

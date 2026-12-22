@@ -7,7 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from cosmograd import EisensteinHu, FlatLCDM, Perturbations
+from cosmograd import LCDM, EisensteinHu, FlatLCDM, Perturbations
 from cosmograd.perturbations import EisensteinHu as ExportedEisensteinHu
 from cosmograd.perturbations import EisensteinHuParameters
 
@@ -81,3 +81,18 @@ def test_power_spectrum_is_insensitive_to_the_start_without_radiation() -> None:
         for a_initial in (None, 1e-2)
     )
     np.testing.assert_allclose(later, default, rtol=1e-4)
+
+
+def test_curvature_response() -> None:
+    """Compare the primordial-normalized log density response with CAMB."""
+    k = jnp.array([0.00035, 0.001, 0.01])
+
+    def log_density(omega_k: jax.Array) -> jax.Array:
+        bg = LCDM(H0=70.0, omega_m=0.3, omega_b=0.022 / 0.49, omega_k=omega_k)
+        return 0.5 * jnp.log(EisensteinHu(bg).linear_matter_power_spectrum(k, 0.0))
+
+    # CAMB delta_tot at z=0, ombh2=.022, omch2=.125, mnu=0.
+    # Interpolate delta_tot/k² to fixed k before differencing at ±0.0025.
+    np.testing.assert_allclose(
+        jax.jacfwd(log_density)(0.0), [0.334, -0.836, -0.996], atol=0.01
+    )

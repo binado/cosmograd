@@ -50,7 +50,7 @@ See the API docstrings for parameter conventions, units and valid ranges.
 
 ## Caveats
 
-Perturbation backends assume a flat universe. Set the cosmological parameters
+EisensteinHu supports first derivatives at flatness with a fixed early transfer shape. Emulator backends assume a flat universe. Set the cosmological parameters
 explicitly when computing spectra; otherwise their defaults are used. The growth
 solver's default initial conditions require matter domination; see its docstring
 for `initial="meszaros"` and for radiation and redshift limits. Emulator weights may download on first use.

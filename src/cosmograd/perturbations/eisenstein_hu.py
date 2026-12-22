@@ -31,7 +31,7 @@ from jaxtyping import Float, Real
 
 from ..background import Background
 from ..constants import C_KM_S
-from .growth import linear_growth, matter_domination_scale_factor
+from .growth import _growth_correction, linear_growth, matter_domination_scale_factor
 
 __all__ = ["EisensteinHu", "EisensteinHuParameters"]
 
@@ -146,14 +146,15 @@ def _transfer(
 @jax.tree_util.register_dataclass
 @dataclass(frozen=True)
 class EisensteinHu[B: Background]:
-    """EH98 linear perturbations for a flat cosmology.
+    """EH98 linear perturbations around a flat cosmology.
 
     Parameters
     ----------
     background : Background
         The cosmology, retained by identity. Its Hubble constant and matter
         density today enter the transfer function and its expansion history
-        the growth. Must be flat.
+        the growth. Curvature is supported to first order at flatness,
+        keeping the early transfer shape fixed at fixed Laplacian k.
     parameters : callable, optional
         ``parameters(background)``, returning the
         :class:`EisensteinHuParameters`. The default reads the attributes
@@ -172,7 +173,7 @@ class EisensteinHu[B: Background]:
     EH98 already captures the radiation era in its transfer function and
     expects the growth :math:`D_\\mathrm{md}` of a matter-dominated start,
     equal to the scale factor until dark energy or curvature matter. Growth is
-    therefore D = a before ``a_initial`` and the solution of the linear growth
+    therefore D = a in flat models before ``a_initial`` and the solution of the linear growth
     ODE on the supplied background after it. The radiation and dark energy
     still present at ``a_initial`` shift the amplitude of the power spectrum
     by under a percent for the default start.
@@ -210,10 +211,15 @@ class EisensteinHu[B: Background]:
             jnp.append(jnp.where(solved, z, 0.0).ravel(), 0.0),
             normalize=False,
             a_initial=a_initial,
+            initial="curvature",
         )
         today = d[-1]
-        d = jnp.where(solved, d[:-1].reshape(z.shape), 1 / (1 + z))
-        f = jnp.where(solved, f[:-1].reshape(z.shape), 1.0)
+        a = 1 / (1 + z)
+        correction = _growth_correction(self.background, a)
+        d = jnp.where(solved, d[:-1].reshape(z.shape), a * (1 + correction))
+        f = jnp.where(
+            solved, f[:-1].reshape(z.shape), (1 + 2 * correction) / (1 + correction)
+        )
         return (d / today if normalize else d), f
 
     def growth_function(
@@ -312,7 +318,7 @@ class EisensteinHu[B: Background]:
         .. math::
 
             P = \\frac{2\\pi^2}{k^3} P_\\mathcal{R}
-            \\left[\\frac{2 k^2 T(k) D_\\mathrm{md}}{5 \\Omega_m H_0^2}\\right]^2.
+            \\left[\\frac{2 (k^2-3K) T(k) D_\\mathrm{md}}{5 \\Omega_m H_0^2}\\right]^2.
 
         :math:`H_0` is in inverse Mpc. The growth normalised to unity today
         cannot be substituted for :math:`D_\\mathrm{md}` without changing the
@@ -328,7 +334,13 @@ class EisensteinHu[B: Background]:
         transfer = _transfer(
             k, jnp.asarray(parameters.omega_b) * h2, om * h2, parameters.t_cmb
         )
-        delta = 0.4 * k**2 * transfer * self._growth(z)[0] / (om * h0**2)
+        delta = (
+            0.4
+            * (k**2 - 3 * self.background.spatial_curvature)
+            * transfer
+            * self._growth(z)[0]
+            / (om * h0**2)
+        )
         return 2 * jnp.pi**2 / k**3 * self.primordial_power_spectrum(k) * delta**2
 
     def primordial_power_spectrum(

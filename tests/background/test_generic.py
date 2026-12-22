@@ -117,3 +117,27 @@ def test_linear_growth_matches_native_background(
     np.testing.assert_allclose(
         linear_growth(generic, Z), linear_growth(native, Z), rtol=1e-6
     )
+
+
+def test_radial_geometry(generic: GenericBackground[Params], native: LCDM) -> None:
+    chi = native.comoving_distance(Z)
+    np.testing.assert_allclose(generic.spatial_curvature, native.spatial_curvature)
+    np.testing.assert_allclose(
+        generic.transverse_comoving_distance_from_chi(chi),
+        native.transverse_comoving_distance(Z),
+    )
+
+
+def test_flat_geometry_response() -> None:
+    chi = jnp.array([0.0, 1000.0, 5000.0])
+
+    def geometry(ok: Array) -> tuple[Array, Array]:
+        bg = LCDM(H0=70.0, omega_m=0.3, omega_k=ok)
+        return jax.jvp(
+            bg.transverse_comoving_distance_from_chi, (chi,), (jnp.ones_like(chi),)
+        )
+
+    dr, dc = jax.jacfwd(geometry)(jnp.asarray(0.0))
+    h0 = 70.0 / C_KM_S
+    np.testing.assert_allclose(dr, h0**2 * chi**3 / 6)
+    np.testing.assert_allclose(dc, h0**2 * chi**2 / 2)

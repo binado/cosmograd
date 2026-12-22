@@ -56,6 +56,15 @@ class Background(Protocol):
         """
         ...
 
+    @property
+    def spatial_curvature(self) -> Float[Array, ""]:
+        """Spatial curvature K in Mpc^-2, positive for closed models.
+
+        Flat backgrounds inherit zero. Curved models also override
+        :meth:`transverse_comoving_distance`.
+        """
+        return jnp.asarray(0.0)
+
     def hubble_parameter(self, z: Real[ArrayLike, "*shape"]) -> Float[Array, "*shape"]:
         """Hubble rate :math:`H(z)`.
 
